@@ -1,0 +1,167 @@
+@import '@fontsource/bricolage-grotesque/600.css';
+@import '@fontsource/bricolage-grotesque/700.css';
+@import '@fontsource/instrument-sans/400.css';
+@import '@fontsource/instrument-sans/500.css';
+@import '@fontsource/instrument-sans/600.css';
+@import '@fontsource/caveat/600.css';
+@import 'tailwindcss';
+@import './styles/tokens.css';
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-paper);
+    background-image: radial-gradient(var(--color-dot-grid) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+    font-weight: 700;
+    color: var(--color-ink);
+    line-height: 1.2;
+  }
+
+  a {
+    color: var(--color-sky-blue);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-sky-blue);
+    outline-offset: 2px;
+  }
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.font-note {
+  font-family: var(--font-note);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Paper slip card */
+.paper-slip {
+  background-color: var(--color-paper-card);
+  border: 1.5px solid var(--color-ink);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-slip);
+}
+
+.paper-slip-muted {
+  background-color: var(--color-paper-muted);
+  border: 1.5px solid var(--color-ink);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-slip-sm);
+}
+
+/* Torn ticket edge for next exam countdown */
+.torn-ticket {
+  position: relative;
+  background-color: var(--color-paper-card);
+  border: 1.5px solid var(--color-ink);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-slip);
+  border-left: 6px solid var(--color-pen-red);
+}
+
+/* Highlighter marker sweep */
+.highlighter-mark {
+  background-color: var(--color-highlighter);
+  color: var(--color-highlighter-ink);
+  padding: 0.05em 0.35em;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Stamp badges */
+.stamp-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  transform: rotate(-1.5deg);
+}
+
+.stamp-badge-alt {
+  transform: rotate(1.5deg);
+}
+
+/* Page transition */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-transition {
+  animation: page-enter var(--duration-normal) ease-out;
+}
+
+/* Pen tick stroke animation */
+@keyframes pen-tick-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pen-tick-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: pen-tick-draw var(--duration-fast) ease-out forwards;
+}
+
+/* Haptic press feedback */
+.press-feedback {
+  transition: transform var(--duration-fast) ease, background-color var(--duration-fast) ease;
+}
+
+.press-feedback:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition,
+  .pen-tick-path {
+    animation: none !important;
+  }
+  .press-feedback {
+    transition: none !important;
+  }
+  .press-feedback:active:not(:disabled) {
+    transform: none !important;
+  }
+}

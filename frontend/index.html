@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sensei — Study Planner</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="planner-shell">
+    <header class="top-bar">
+      <div class="brand-row">
+        <a href="#today" class="brand-title" data-nav="today">Sensei</a>
+        <span class="brand-subtitle">Personal Study Planner</span>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary">
+        <button class="nav-tab" data-nav="today" type="button">
+          <span class="nav-icon" data-icon="sun"></span>
+          <span>Today</span>
+          <kbd class="kbd-hint">1</kbd>
+        </button>
+        <button class="nav-tab" data-nav="chat" type="button">
+          <span class="nav-icon" data-icon="message"></span>
+          <span>Chat</span>
+          <kbd class="kbd-hint">2</kbd>
+        </button>
+        <button class="nav-tab" data-nav="tasks" type="button">
+          <span class="nav-icon" data-icon="check-square"></span>
+          <span>Tasks</span>
+          <kbd class="kbd-hint">3</kbd>
+        </button>
+        <button class="nav-tab" data-nav="marks" type="button">
+          <span class="nav-icon" data-icon="book"></span>
+          <span>Marks</span>
+          <kbd class="kbd-hint">4</kbd>
+        </button>
+        <button class="nav-tab" data-nav="placement" type="button">
+          <span class="nav-icon" data-icon="compass"></span>
+          <span>Placement</span>
+          <kbd class="kbd-hint">5</kbd>
+        </button>
+        <button class="nav-tab" data-nav="review" type="button">
+          <span class="nav-icon" data-icon="file-text"></span>
+          <span>Review</span>
+          <kbd class="kbd-hint">6</kbd>
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button id="theme-toggle" class="btn-ghost" type="button" title="Toggle light or charcoal mode (D)">
+          <span class="nav-icon" data-icon="contrast"></span>
+          <span id="theme-label">Charcoal</span>
+        </button>
+        <button id="shortcuts-toggle" class="btn-ghost" type="button" title="Keyboard shortcuts (?)">
+          <span>Shortcuts</span>
+        </button>
+      </div>
+    </header>
+
+    <section id="shortcuts-bar" class="shortcuts-bar hidden" aria-label="Keyboard shortcuts">
+      <span><strong>1-6</strong> Switch screens</span>
+      <span><strong>N</strong> New task</span>
+      <span><strong>/</strong> Focus input</span>
+      <span><strong>D</strong> Toggle charcoal mode</span>
+      <span><strong>?</strong> Close shortcuts</span>
+    </section>
+
+    <div id="global-notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+    <main id="app-main" class="planner-page" tabindex="-1"></main>
+  </div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
