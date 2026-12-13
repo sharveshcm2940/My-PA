@@ -11,19 +11,19 @@ import { LoginPage } from './pages/auth/LoginPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { SignupPage } from './pages/auth/SignupPage';
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
+import { ChatPage } from './pages/ChatPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import {
-  ChatShellPage,
   MarksShellPage,
   MeShellPage,
   PlacementShellPage,
   ReviewShellPage,
   SettingsShellPage,
   StudyShellPage,
-  TasksShellPage,
-  TodayShellPage,
 } from './pages/PlaceholderPages';
 import { StyleGuidePage } from './pages/StyleGuidePage';
+import { TasksPage } from './pages/TasksPage';
+import { TodayPage } from './pages/TodayPage';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -105,7 +105,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <TodayShellPage />
+                      <TodayPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -115,7 +115,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <TasksShellPage />
+                      <TasksPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -155,7 +155,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <ChatShellPage />
+                      <ChatPage />
                     </AppShell>
                   </ProtectedRoute>
                 }

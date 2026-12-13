@@ -13,6 +13,7 @@ from app.schemas.scheduler import (
     DailyPlanRead,
     DailyReviewRead,
     ReviewSubmissionRequest,
+    StreakRead,
     WeeklyReviewRead,
 )
 from app.services import scheduler_service
@@ -45,11 +46,47 @@ def trigger_morning_plan(
 @router.get("/plan/today", response_model=DailyPlanRead)
 def get_today_plan(
     plan_date: date | None = Query(default=None),
+    auto_generate: bool = Query(default=False),
+    free_hours: float | None = Query(default=None, gt=0.25, le=16.0),
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> DailyPlanRead:
     target = plan_date or _today_in_tz(settings)
+    if auto_generate:
+        has_plan = (
+            db.execute("SELECT 1 FROM daily_plans WHERE plan_date = ?", (target.isoformat(),)).fetchone()
+            is not None
+        )
+        if not has_plan:
+            return scheduler_service.generate_daily_plan(
+                db,
+                plan_date=target,
+                budget_minutes=settings.daily_study_budget_minutes,
+                free_hours=free_hours,
+            )
     return scheduler_service.get_daily_plan(db, target)
+
+
+@router.get("/streak", response_model=StreakRead)
+def get_streak(
+    reference_date: date | None = Query(default=None),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> StreakRead:
+    target = reference_date or _today_in_tz(settings)
+    return scheduler_service.get_study_streak(
+        db, reference_date=target, timezone_name=settings.timezone
+    )
+
+
+@router.post("/rollover")
+def run_rollover(
+    current_date: date | None = Query(default=None),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    target = current_date or _today_in_tz(settings)
+    return scheduler_service.ensure_daily_rollover(db, current_date=target)
 
 
 @router.post("/run-evening", response_model=DailyReviewRead)

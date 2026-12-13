@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import AsyncIterator
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+import httpx
+
 from app.config import Settings
-from app.schemas.chat import ChatMessageRead, ChatRequest
-from app.services import academics_service, memory_service, placement_service
+from app.exceptions import SenseiError
+from app.schemas.chat import ChatMessageRead, ChatRequest, ChatSessionRead
+from app.services import academics_service, memory_service, placement_service, scheduler_service
 from app.services.ollama_client import OllamaClient
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def load_system_prompt(path: Path) -> str:
@@ -35,10 +38,34 @@ def build_student_context(
     *,
     retrieved_memories: list[dict[str, object]],
     today: date | None = None,
+    user_id: int | None = None,
+    timezone_name: str = "Asia/Kolkata",
 ) -> str:
-    """Assemble live academic, task, placement, and memory context for the LLM."""
-    ref_date = today or date.today()
+    """Assemble live student profile, academic, task, placement, and memory context for the LLM."""
+    ref_date = today or datetime.now(scheduler_service.get_tz(timezone_name)).date()
     sections: list[str] = [f"Current Date: {ref_date.isoformat()}"]
+
+    # 0. Student profile (when available)
+    profile_row = None
+    if user_id is not None:
+        profile_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if profile_row is None:
+        profile_row = conn.execute(
+            "SELECT * FROM users ORDER BY onboarding_completed DESC, id DESC LIMIT 1"
+        ).fetchone()
+    if profile_row is not None:
+        profile_bits = [f"Name: {profile_row['name']}"]
+        if profile_row["college"]:
+            profile_bits.append(f"College: {profile_row['college']}")
+        if profile_row["year_of_study"]:
+            profile_bits.append(f"Year/Branch: {profile_row['year_of_study']}")
+        if profile_row["target_cgpa"] is not None:
+            profile_bits.append(f"Target CGPA: {profile_row['target_cgpa']}")
+        if profile_row["weekly_free_hours"] is not None:
+            profile_bits.append(f"Weekly Free Hours: {profile_row['weekly_free_hours']}")
+        if profile_row["best_study_time"]:
+            profile_bits.append(f"Best Study Time: {profile_row['best_study_time']}")
+        sections.append("[STUDENT PROFILE]\n" + "\n".join(profile_bits))
 
     # 1. Academics: CGPA, semester SGPAs, courses, upcoming exams, recent marks
     cgpa_summary = academics_service.get_cgpa_summary_from_db(conn)
@@ -66,8 +93,10 @@ def build_student_context(
     ).fetchall()
 
     acad_lines = [
-        f"Recorded CGPA: {cgpa_summary.recorded_cgpa if cgpa_summary.recorded_cgpa is not None else 'Unknown'} "
-        f"(Completed credits: {cgpa_summary.completed_credits})",
+        (
+            f"Recorded CGPA: {cgpa_summary.recorded_cgpa if cgpa_summary.recorded_cgpa is not None else 'Unknown'} "
+            f"(Completed credits: {cgpa_summary.completed_credits})"
+        ),
         f"Projected CGPA: {cgpa_summary.projected_cgpa if cgpa_summary.projected_cgpa is not None else 'Unknown'}",
     ]
     if sem_records:
@@ -75,6 +104,8 @@ def build_student_context(
             "Semester Records: "
             + "; ".join(f"Sem {s.semester}: SGPA {s.sgpa} ({s.total_credits} cr)" for s in sem_records)
         )
+    else:
+        acad_lines.append("Semester Records: None recorded")
     if courses:
         course_strs = [
             f"{c.code} {c.name} ({c.credits} cr, sem {c.semester}, est={c.estimated_percentage}%)"
@@ -83,18 +114,24 @@ def build_student_context(
             for c in courses
         ]
         acad_lines.append("Courses: " + "; ".join(course_strs))
+    else:
+        acad_lines.append("Courses: None recorded")
     if upcoming_assessments:
         exam_strs = [
             f"{e['code']} {e['title']} ({e['kind']}, date={e['exam_date'] or 'TBD'}, weight={e['weightage']}%)"
             for e in upcoming_assessments
         ]
         acad_lines.append("Upcoming Exams/Assessments: " + "; ".join(exam_strs))
+    else:
+        acad_lines.append("Upcoming Exams/Assessments: None recorded")
     if recent_marks:
         mark_strs = [
             f"{m['code']} {m['title']}: {m['marks_obtained']}/{m['max_marks']} (wt {m['weightage']}%)"
             for m in recent_marks
         ]
         acad_lines.append("Recent Marks: " + "; ".join(mark_strs))
+    else:
+        acad_lines.append("Recent Marks: None recorded")
 
     due_weak_points = conn.execute(
         """
@@ -163,9 +200,11 @@ def build_student_context(
     placement = placement_service.get_placement_summary(conn)
     stats = placement.get("practice_stats", {})
     place_lines = [
-        f"Practice sessions: {stats.get('total_sessions', 0)}, "
-        f"Minutes: {stats.get('total_minutes', 0)}, "
-        f"Solved without AI: {stats.get('independent_count', 0)}"
+        (
+            f"Practice sessions: {stats.get('total_sessions', 0)}, "
+            f"Minutes: {stats.get('total_minutes', 0)}, "
+            f"Solved without AI: {stats.get('independent_count', 0)}"
+        )
     ]
     weak_topics = placement.get("weakest_topics", [])
     if weak_topics:
@@ -244,11 +283,42 @@ def get_chat_history(conn: sqlite3.Connection, session_id: str, *, limit: int = 
     return [ChatMessageRead(**dict(r)) for r in reversed(rows)]
 
 
+def list_chat_sessions(conn: sqlite3.Connection, *, limit: int = 12) -> list[ChatSessionRead]:
+    rows = conn.execute(
+        """
+        SELECT cm.session_id,
+               COUNT(*) AS message_count,
+               MAX(cm.created_at) AS updated_at,
+               (
+                   SELECT content FROM chat_messages c2
+                   WHERE c2.session_id = cm.session_id
+                   ORDER BY c2.id DESC LIMIT 1
+               ) AS last_message
+        FROM chat_messages cm
+        GROUP BY cm.session_id
+        ORDER BY updated_at DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [
+        ChatSessionRead(
+            session_id=str(r["session_id"]),
+            message_count=int(r["message_count"]),
+            last_message=str(r["last_message"] or "")[:120],
+            updated_at=str(r["updated_at"]),
+        )
+        for r in rows
+    ]
+
+
 async def prepare_and_stream_chat(
     conn: sqlite3.Connection,
     payload: ChatRequest,
     settings: Settings,
     ollama_client: OllamaClient,
+    *,
+    user_id: int | None = None,
 ) -> AsyncIterator[str]:
     """Retrieve context + memories, stream Ollama tokens as SSE, and persist chat history."""
     top_k = payload.memory_top_k or settings.memory_top_k
@@ -260,7 +330,12 @@ async def prepare_and_stream_chat(
     retrieved_dicts = [m.model_dump() for m in retrieved]
 
     system_prompt = load_system_prompt(settings.system_prompt_path)
-    context_block = build_student_context(conn, retrieved_memories=retrieved_dicts)
+    context_block = build_student_context(
+        conn,
+        retrieved_memories=retrieved_dicts,
+        user_id=user_id,
+        timezone_name=settings.timezone,
+    )
 
     history_rows = conn.execute(
         """
@@ -295,7 +370,7 @@ async def prepare_and_stream_chat(
             async for token in token_stream:
                 chunks.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
-        except Exception as exc:
+        except (SenseiError, httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
             yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
             return
 

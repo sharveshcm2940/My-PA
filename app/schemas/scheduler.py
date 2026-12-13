@@ -18,6 +18,8 @@ class PlannedTaskItem(BaseModel):
     marks_weightage: float = 0.0
     score: float
     tier: Literal["must_do", "should_do"] = "must_do"
+    status: str = "pending"
+    slip_count: int = 0
     explanation: str
     reason: str
 
@@ -115,3 +117,10 @@ class WeeklyReviewRead(BaseModel):
     habit_to_fix: str
     evidence: str
     summary_text: str
+
+
+class StreakRead(BaseModel):
+    current_streak_days: int
+    longest_streak_days: int
+    completed_today: int
+    completed_this_week: int

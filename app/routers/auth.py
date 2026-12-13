@@ -93,6 +93,17 @@ def get_current_user(
     return auth_service.get_current_user_row(request, db, settings)
 
 
+def get_optional_current_user(
+    request: Request,
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> sqlite3.Row | None:
+    try:
+        return auth_service.get_current_user_row(request, db, settings)
+    except UnauthorizedError:
+        return None
+
+
 @router.get("/providers", response_model=AuthProvidersResponse)
 def get_auth_providers(settings: Settings = Depends(get_settings)) -> AuthProvidersResponse:
     enabled = bool(

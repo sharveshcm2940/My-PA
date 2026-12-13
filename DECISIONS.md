@@ -30,3 +30,24 @@
 
 9. **Demo User Account:**
    - Seeded non-destructively for Sharvesh (`sharvesh@svce.ac.in` / `CampusNote!2026`, verified email, onboarding resumable or completed) in a clean seed script and documented in the Phase 2 report.
+
+
+# Architecture & Product Decisions (Phase 3)
+
+10. **Auto-Generated Daily Plan & Live Task Status Hydration:**
+    - `GET /scheduler/plan/today` preserves `404` by default for explicit REST callers, and supports `?auto_generate=true` (used by the Today screen) so opening Today before the 7 AM background tick automatically generates Today's Plan using the student's daily free-hour target (`weekly_free_hours / 7`, falling back to `DAILY_STUDY_BUDGET_MINUTES`).
+    - `get_daily_plan` hydrates live `status` and `slip_count` on every `PlannedTaskItem` directly from the `tasks` table so checking off a must-do item on Today persists accurately across reloads without needing to regenerate the morning plan snapshot.
+
+11. **Exam Countdown Horizon vs. Task Urgency Window:**
+    - `generate_daily_plan` queries upcoming assessments up to `90 days` out so Today's torn-ticket exam countdown shows the student's nearest upcoming exam even weeks before exam season, while task-ranking urgency boosts only apply within the `<= 14 days` proximity window.
+
+12. **No Schedule Past a Deadline & IST Midnight Rollover:**
+    - Overload recommendations never suggest moving a task to a date past its `due_date`: when `tomorrow > due_date`, `suggested_date` stays capped at `due_date` with guidance to split into smaller blocks rather than slipping past the deadline.
+    - `advance_due_date` defaults to IST (`Asia/Kolkata`) via `ZoneInfo` instead of naive OS local `date.today()`, and `ensure_daily_rollover` runs idempotently inside `SchedulerRunner.run_tick()` (deduplicating any identical active recurring task keys without losing unfinished work).
+
+13. **Study Streak Calculation:**
+    - `GET /scheduler/streak` calculates consecutive active IST days (where at least one task was completed or an evening review was submitted) ending today or yesterday (so a streak doesn't falsely drop to 0 in the morning before today's first task is checked off).
+
+14. **Chat Context & Offline Resilience:**
+    - `POST /chat` uses `get_optional_current_user` so logged-in sessions inject `[STUDENT PROFILE]` (`name`, `college`, `year_of_study`, `target_cgpa`, `weekly_free_hours`, `best_study_time`) into `STUDENT CONTEXT`, while unauthenticated backend API/test callers remain supported. Missing academic/placement sections explicitly emit `"None recorded"` so Ollama responds `"I don't have that"` instead of inventing marks or dates.
+    - `GET /chat/status` checks local Ollama reachability and configured model so the Chat page renders a clear offline recovery card alongside `503 ollama_unavailable` error handling; `GET /chat/sessions` lists persistent conversation threads.

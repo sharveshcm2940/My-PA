@@ -9,7 +9,8 @@ from fastapi.responses import StreamingResponse
 
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.schemas.chat import ChatMessageRead, ChatRequest
+from app.routers.auth import get_optional_current_user
+from app.schemas.chat import ChatMessageRead, ChatRequest, ChatSessionRead, ChatStatusRead
 from app.services import chat_service
 from app.services.ollama_client import OllamaClient
 
@@ -25,14 +26,34 @@ def get_ollama_client(settings: Settings = Depends(get_settings)) -> OllamaClien
     )
 
 
+@router.get("/chat/status", response_model=ChatStatusRead)
+async def get_chat_status(
+    ollama: OllamaClient = Depends(get_ollama_client),
+) -> ChatStatusRead:
+    health = await ollama.check_health()
+    return ChatStatusRead(**health)
+
+
+@router.get("/chat/sessions", response_model=list[ChatSessionRead])
+def get_chat_sessions(
+    limit: int = Query(default=12, ge=1, le=50),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[ChatSessionRead]:
+    return chat_service.list_chat_sessions(db, limit=limit)
+
+
 @router.post("/chat")
 async def stream_chat(
     payload: ChatRequest,
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ollama: OllamaClient = Depends(get_ollama_client),
+    user: sqlite3.Row | None = Depends(get_optional_current_user),
 ) -> StreamingResponse:
-    event_stream = await chat_service.prepare_and_stream_chat(db, payload, settings, ollama)
+    user_id = int(user["id"]) if user is not None else None
+    event_stream = await chat_service.prepare_and_stream_chat(
+        db, payload, settings, ollama, user_id=user_id
+    )
     return StreamingResponse(
         event_stream,
         media_type="text/event-stream",

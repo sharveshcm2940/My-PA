@@ -18,3 +18,19 @@ class ChatMessageRead(BaseModel):
     role: str
     content: str
     created_at: str
+
+
+class ChatSessionRead(BaseModel):
+    session_id: str
+    message_count: int
+    last_message: str
+    updated_at: str
+
+
+class ChatStatusRead(BaseModel):
+    reachable: bool
+    base_url: str
+    configured_model: str
+    configured_embed_model: str
+    available_models: list[str] = Field(default_factory=list)
+    error: str | None = None

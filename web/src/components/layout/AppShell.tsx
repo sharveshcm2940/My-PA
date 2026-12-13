@@ -20,7 +20,17 @@ import {
 } from '@phosphor-icons/react';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
-import { Button, InputField, PaperCard, SenseiLogoMark } from '../ui';
+import { ApiError } from '../../lib/api';
+import {
+  createTask,
+  getTodayIstIso,
+  listCourses,
+  notifyTasksChanged,
+  type CourseItem,
+  type TaskPriority,
+  type TaskRecurrence,
+} from '../../lib/sensei';
+import { Button, InputField, PaperCard, SelectField, SenseiLogoMark } from '../ui';
 
 const PRIMARY_NAV = [
   { to: '/today', label: 'Today', icon: SunHorizon },
@@ -43,11 +53,24 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickMinutes, setQuickMinutes] = useState('');
+  const [quickCategory, setQuickCategory] = useState('general');
+  const [quickPriority, setQuickPriority] = useState<TaskPriority>('medium');
+  const [quickDueDate, setQuickDueDate] = useState(getTodayIstIso);
+  const [quickRecurrence, setQuickRecurrence] = useState<TaskRecurrence>('none');
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [quickSaving, setQuickSaving] = useState(false);
   const [quickError, setQuickError] = useState('');
 
   const { mode, cycleMode } = useTheme();
   const { pushToast } = useToast();
   const location = useLocation();
+
+  useEffect(() => {
+    if (!quickAddOpen) return;
+    listCourses()
+      .then((rows) => setCourses(rows))
+      .catch(() => setCourses([]));
+  }, [quickAddOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -62,21 +85,44 @@ export function AppShell({ children }: { children: ReactNode }) {
   const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
   const themeLabel = mode === 'dark' ? 'Dark' : mode === 'light' ? 'Light' : 'System';
 
-  const handleQuickAddSubmit = (e: React.FormEvent) => {
+  const handleQuickAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickTitle.trim()) {
       setQuickError('Write down the task first.');
       return;
     }
-    if (!quickMinutes.trim() || Number(quickMinutes) <= 0) {
-      setQuickError('Add an estimated number of minutes.');
+    const mins = Number(quickMinutes);
+    if (!quickMinutes.trim() || !Number.isFinite(mins) || mins <= 0) {
+      setQuickError('How many minutes will this take? Estimate required.');
       return;
     }
+
     setQuickError('');
-    pushToast(`Queued "${quickTitle.trim()}" (${quickMinutes} min). Full task sync arrives in Phase 3.`, 'success');
-    setQuickTitle('');
-    setQuickMinutes('');
-    setQuickAddOpen(false);
+    setQuickSaving(true);
+    try {
+      const created = await createTask({
+        title: quickTitle.trim(),
+        course_category: quickCategory,
+        due_date: quickDueDate || null,
+        priority: quickPriority,
+        estimated_minutes: Math.round(mins),
+        recurrence: quickRecurrence,
+      });
+      notifyTasksChanged();
+      pushToast(`Added "${created.title}" (${created.estimated_minutes} min).`, 'success');
+      setQuickTitle('');
+      setQuickMinutes('');
+      setQuickCategory('general');
+      setQuickPriority('medium');
+      setQuickRecurrence('none');
+      setQuickAddOpen(false);
+    } catch (err) {
+      setQuickError(
+        err instanceof ApiError ? err.message : "Couldn't save that. Check your connection and try again.",
+      );
+    } finally {
+      setQuickSaving(false);
+    }
   };
 
   return (
@@ -302,30 +348,79 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <X size={20} weight="regular" />
               </button>
             </div>
-            <form onSubmit={handleQuickAddSubmit} className="flex flex-col gap-4">
+            <form onSubmit={handleQuickAddSubmit} className="flex flex-col gap-3.5" noValidate>
               <InputField
                 label="What needs doing?"
                 placeholder="e.g. Solve 2 array problems without AI"
                 value={quickTitle}
                 onChange={(e) => setQuickTitle(e.target.value)}
                 autoFocus
+                required
               />
-              <InputField
-                label="Estimated minutes"
-                type="number"
-                min={1}
-                max={600}
-                placeholder="e.g. 45"
-                value={quickMinutes}
-                onChange={(e) => setQuickMinutes(e.target.value)}
-                error={quickError || undefined}
-              />
-              <div className="flex justify-end gap-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <InputField
+                  label="Estimated minutes (required)"
+                  type="number"
+                  min={1}
+                  max={600}
+                  placeholder="e.g. 45"
+                  value={quickMinutes}
+                  onChange={(e) => setQuickMinutes(e.target.value)}
+                  required
+                />
+                <SelectField
+                  label="Course / category"
+                  value={quickCategory}
+                  onChange={(e) => setQuickCategory(e.target.value)}
+                >
+                  <option value="general">general</option>
+                  <option value="placement">placement</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.code}>
+                      {c.code} · {c.name}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <InputField
+                  label="Due date"
+                  type="date"
+                  value={quickDueDate}
+                  onChange={(e) => setQuickDueDate(e.target.value)}
+                />
+                <SelectField
+                  label="Priority"
+                  value={quickPriority}
+                  onChange={(e) => setQuickPriority(e.target.value as TaskPriority)}
+                >
+                  <option value="urgent">Urgent</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </SelectField>
+                <SelectField
+                  label="Repeat"
+                  value={quickRecurrence}
+                  onChange={(e) => setQuickRecurrence(e.target.value as TaskRecurrence)}
+                >
+                  <option value="none">One-time</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </SelectField>
+              </div>
+              {quickError && (
+                <p role="alert" className="text-sm font-medium text-[var(--color-pen-red-text)]">
+                  {quickError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
                 <Button variant="secondary" onClick={() => setQuickAddOpen(false)}>
                   Cancel
                 </Button>
-                <Button variant="highlighter" type="submit">
-                  Save task
+                <Button variant="highlighter" type="submit" disabled={quickSaving}>
+                  {quickSaving ? 'Saving...' : 'Save task'}
                 </Button>
               </div>
             </form>

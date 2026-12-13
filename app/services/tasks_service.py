@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import calendar
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.exceptions import MissingTimeEstimateError, NotFoundError
 from app.schemas.tasks import TaskCreate, TaskRead, TaskRecurrence, TaskUpdate
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
+
+
+def _today_ist() -> date:
+    try:
+        return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    except ZoneInfoNotFoundError:
+        return datetime.now(UTC).date()
 
 
 def advance_due_date(
@@ -25,7 +33,7 @@ def advance_due_date(
     if recurrence == "none":
         return due_date_str
 
-    ref = reference_date or date.today()
+    ref = reference_date or _today_ist()
     parsed = date.fromisoformat(due_date_str) if due_date_str else ref
     base = max(parsed, ref) if (clamp_to_future and parsed < ref) else parsed
     if recurrence == "daily":

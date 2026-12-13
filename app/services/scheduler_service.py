@@ -7,8 +7,8 @@ import contextlib
 import json
 import sqlite3
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone, tzinfo
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import Settings
@@ -21,6 +21,7 @@ from app.schemas.scheduler import (
     OverloadRecommendation,
     OverloadReport,
     PlannedTaskItem,
+    StreakRead,
     SubjectTimeBreakdown,
     UpcomingExamItem,
     WeeklyReviewRead,
@@ -44,7 +45,7 @@ MAX_SHOULD_DO = 3
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def get_tz(timezone_name: str) -> tzinfo:
@@ -52,7 +53,7 @@ def get_tz(timezone_name: str) -> tzinfo:
     try:
         return ZoneInfo(timezone_name)
     except ZoneInfoNotFoundError:
-        return timezone.utc
+        return UTC
 
 
 def should_run_morning_plan(
@@ -267,6 +268,7 @@ def build_tiered_plan_and_overload(
             overflow_candidates = [ordered[0]]
 
         for item in overflow_candidates:
+            deadline_str = item.due_date[:10] if item.due_date else None
             if item.priority == "low" and item.marks_weightage <= 0:
                 recommendations.append(
                     OverloadRecommendation(
@@ -279,10 +281,17 @@ def build_tiered_plan_and_overload(
                     )
                 )
             else:
+                past_deadline = bool(deadline_str and tomorrow_str > deadline_str)
+                suggested = deadline_str if past_deadline else tomorrow_str
                 due_note = (
-                    " (note: deadline is today/past—split into smaller blocks rather than delaying)"
-                    if item.due_date and date.fromisoformat(item.due_date[:10]) <= plan_date
+                    f" (deadline is {deadline_str}—split into smaller blocks today rather than moving past deadline)"
+                    if past_deadline
                     else ""
+                )
+                reason_text = (
+                    f"Exceeds today's {available_hours}h budget; keep on {suggested}{due_note}."
+                    if past_deadline
+                    else f"Exceeds today's {available_hours}h budget; move to {suggested}."
                 )
                 recommendations.append(
                     OverloadRecommendation(
@@ -290,8 +299,8 @@ def build_tiered_plan_and_overload(
                         title=item.title,
                         estimated_minutes=item.estimated_minutes,
                         action="move",
-                        suggested_date=tomorrow_str,
-                        reason=f"Exceeds today's {available_hours}h budget; move to {tomorrow_str}{due_note}.",
+                        suggested_date=suggested,
+                        reason=reason_text,
                     )
                 )
 
@@ -334,7 +343,7 @@ def generate_daily_plan(
         effective_minutes = 240
         effective_hours = 4.0
 
-    horizon_end = (target_date + timedelta(days=14)).isoformat()
+    horizon_end = (target_date + timedelta(days=90)).isoformat()
 
     exam_rows = conn.execute(
         """
@@ -357,12 +366,13 @@ def generate_daily_plan(
         exam_day = date.fromisoformat(str(row["exam_date"])[:10])
         days_rem = (exam_day - target_date).days
         weight = float(row["weightage"])
-        for key in (str(row["course_code"]).strip().upper(), str(row["course_name"]).strip().upper()):
-            prev = course_exam_info.get(key)
-            if prev is None:
-                course_exam_info[key] = (days_rem, weight)
-            else:
-                course_exam_info[key] = (min(prev[0], days_rem), min(100.0, prev[1] + weight))
+        if days_rem <= 14:
+            for key in (str(row["course_code"]).strip().upper(), str(row["course_name"]).strip().upper()):
+                prev = course_exam_info.get(key)
+                if prev is None:
+                    course_exam_info[key] = (days_rem, weight)
+                else:
+                    course_exam_info[key] = (min(prev[0], days_rem), min(100.0, prev[1] + weight))
 
         upcoming_exams.append(
             UpcomingExamItem(
@@ -378,7 +388,7 @@ def generate_daily_plan(
 
     task_rows = conn.execute(
         """
-        SELECT id, title, course_category, due_date, priority, estimated_minutes, marks_weightage, status
+        SELECT id, title, course_category, due_date, priority, estimated_minutes, marks_weightage, status, slip_count
         FROM tasks
         WHERE status IN ('pending', 'in_progress', 'missed')
         """
@@ -399,6 +409,8 @@ def generate_daily_plan(
                 estimated_minutes=row["estimated_minutes"],
                 marks_weightage=eff_weight,
                 score=score,
+                status=str(row["status"]),
+                slip_count=int(row["slip_count"] or 0),
                 explanation=explanation,
                 reason=reason,
             )
@@ -506,14 +518,40 @@ def generate_daily_plan(
     )
 
 
+def _hydrate_live_task_states(
+    conn: sqlite3.Connection, items: Sequence[PlannedTaskItem]
+) -> list[PlannedTaskItem]:
+    if not items:
+        return []
+    ids = tuple({item.task_id for item in items})
+    placeholders = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT id, status, slip_count FROM tasks WHERE id IN ({placeholders})",
+        ids,
+    ).fetchall()
+    live_map = {int(r["id"]): (str(r["status"]), int(r["slip_count"] or 0)) for r in rows}
+    hydrated: list[PlannedTaskItem] = []
+    for item in items:
+        state = live_map.get(item.task_id)
+        if state is not None:
+            hydrated.append(item.model_copy(update={"status": state[0], "slip_count": state[1]}))
+        else:
+            hydrated.append(item)
+    return hydrated
+
+
 def get_daily_plan(conn: sqlite3.Connection, plan_date: date) -> DailyPlanRead:
     row = conn.execute("SELECT * FROM daily_plans WHERE plan_date = ?", (plan_date.isoformat(),)).fetchone()
     if row is None:
         raise NotFoundError(f"No daily plan found for {plan_date.isoformat()}.")
     data = json.loads(row["plan_json"])
-    tasks = [PlannedTaskItem(**t) for t in data["tasks"]]
-    must_do = [PlannedTaskItem(**t) for t in data.get("must_do", [])] or [t for t in tasks if t.tier == "must_do"]
-    should_do = [PlannedTaskItem(**t) for t in data.get("should_do", [])] or [t for t in tasks if t.tier == "should_do"]
+    tasks = _hydrate_live_task_states(conn, [PlannedTaskItem(**t) for t in data["tasks"]])
+    must_do = _hydrate_live_task_states(
+        conn, [PlannedTaskItem(**t) for t in data.get("must_do", [])]
+    ) or [t for t in tasks if t.tier == "must_do"]
+    should_do = _hydrate_live_task_states(
+        conn, [PlannedTaskItem(**t) for t in data.get("should_do", [])]
+    ) or [t for t in tasks if t.tier == "should_do"]
     overload_raw = data.get("overload") or {
         "is_overloaded": False,
         "available_hours": round(data["budget_minutes"] / 60.0, 2),
@@ -951,6 +989,116 @@ def generate_weekly_review(
     )
 
 
+def get_study_streak(
+    conn: sqlite3.Connection,
+    *,
+    reference_date: date | None = None,
+    timezone_name: str = "Asia/Kolkata",
+) -> StreakRead:
+    """Compute consecutive active IST days (completed tasks or reviewed days) ending today or yesterday."""
+    tz = get_tz(timezone_name)
+    ref = reference_date or datetime.now(tz).date()
+
+    active_dates: set[date] = set()
+    completed_today = 0
+    week_start = ref - timedelta(days=6)
+    completed_this_week = 0
+
+    task_rows = conn.execute(
+        "SELECT completed_at FROM tasks WHERE status = 'completed' AND completed_at IS NOT NULL"
+    ).fetchall()
+    for r in task_rows:
+        raw_ts = str(r["completed_at"])
+        try:
+            dt = datetime.fromisoformat(raw_ts)
+            local_day = dt.astimezone(tz).date() if dt.tzinfo else dt.date()
+        except ValueError:
+            local_day = date.fromisoformat(raw_ts[:10])
+        active_dates.add(local_day)
+        if local_day == ref:
+            completed_today += 1
+        if week_start <= local_day <= ref:
+            completed_this_week += 1
+
+    review_rows = conn.execute(
+        "SELECT review_date FROM daily_reviews WHERE status = 'reviewed'"
+    ).fetchall()
+    for r in review_rows:
+        with contextlib.suppress(ValueError):
+            active_dates.add(date.fromisoformat(str(r["review_date"])[:10]))
+
+    cursor = ref if ref in active_dates else (ref - timedelta(days=1))
+    current_streak = 0
+    while cursor in active_dates:
+        current_streak += 1
+        cursor -= timedelta(days=1)
+
+    longest_streak = 0
+    if active_dates:
+        sorted_days = sorted(active_dates)
+        run = 1
+        longest_streak = 1
+        for idx in range(1, len(sorted_days)):
+            if (sorted_days[idx] - sorted_days[idx - 1]).days == 1:
+                run += 1
+                longest_streak = max(longest_streak, run)
+            else:
+                run = 1
+
+    return StreakRead(
+        current_streak_days=current_streak,
+        longest_streak_days=max(longest_streak, current_streak),
+        completed_today=completed_today,
+        completed_this_week=completed_this_week,
+    )
+
+
+def ensure_daily_rollover(conn: sqlite3.Connection, *, current_date: date) -> dict[str, int]:
+    """
+    Idempotent IST midnight rollover check.
+
+    Deduplicates any duplicate active recurring tasks on the same title/category/recurrence/due_date
+    without dropping unfinished work.
+    """
+    dup_rows = conn.execute(
+        """
+        SELECT MIN(id) AS keep_id, title, course_category, recurrence, COALESCE(due_date, '') AS dd, COUNT(*) AS cnt
+        FROM tasks
+        WHERE recurrence != 'none' AND status IN ('pending', 'in_progress', 'missed')
+        GROUP BY title, course_category, recurrence, COALESCE(due_date, '')
+        HAVING cnt > 1
+        """
+    ).fetchall()
+    removed = 0
+    for row in dup_rows:
+        cur = conn.execute(
+            """
+            DELETE FROM tasks
+            WHERE id != ?
+              AND title = ?
+              AND course_category = ?
+              AND recurrence = ?
+              AND COALESCE(due_date, '') = ?
+              AND status IN ('pending', 'in_progress', 'missed')
+            """,
+            (row["keep_id"], row["title"], row["course_category"], row["recurrence"], row["dd"]),
+        )
+        removed += cur.rowcount
+
+    active_count = conn.execute(
+        "SELECT COUNT(*) FROM tasks WHERE status IN ('pending', 'in_progress', 'missed')"
+    ).fetchone()[0]
+    overdue_count = conn.execute(
+        "SELECT COUNT(*) FROM tasks WHERE status IN ('pending', 'in_progress', 'missed') AND due_date < ?",
+        (current_date.isoformat(),),
+    ).fetchone()[0]
+    return {
+        "active_tasks": int(active_count),
+        "overdue_tasks": int(overdue_count),
+        "duplicates_cleaned": int(removed),
+    }
+
+
 class SchedulerRunner:
     """Asyncio background loop firing the 7 AM plan and 9 PM review once per day."""
 
@@ -973,6 +1121,7 @@ class SchedulerRunner:
         fired = {"morning_plan": False, "evening_review": False}
 
         with db_session(self.settings.db_path) as conn:
+            ensure_daily_rollover(conn, current_date=current.date())
             has_plan = (
                 conn.execute("SELECT 1 FROM daily_plans WHERE plan_date = ?", (today_str,)).fetchone()
                 is not None
@@ -1005,7 +1154,7 @@ class SchedulerRunner:
                 self.run_tick()
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_interval_seconds)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
     def start(self) -> None:
