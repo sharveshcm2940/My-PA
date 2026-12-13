@@ -187,8 +187,13 @@ class PlacementRoadmapRead(BaseModel):
     id: int
     diagnostic_id: int | None
     weeks: list[RoadmapWeek]
+    completed_weeks: list[int] = Field(default_factory=list)
     summary_text: str
     created_at: str
+
+
+class RoadmapWeekToggleRequest(BaseModel):
+    completed: bool
 
 
 class DiagnosticSubmitResponse(BaseModel):

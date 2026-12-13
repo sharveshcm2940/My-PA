@@ -9,7 +9,7 @@ target-version = "py312"
 line-length = 115
 
 [tool.ruff.lint]
-ignore = ["B008"]
+ignore = ["B008", "SIM118"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS placement_roadmaps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     diagnostic_id INTEGER REFERENCES placement_diagnostics(id) ON DELETE SET NULL,
     weeks_json TEXT NOT NULL,
+    completed_weeks_json TEXT NOT NULL DEFAULT '[]',
     summary_text TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -360,6 +361,30 @@ CREATE TABLE IF NOT EXISTS onboarding_progress (
     is_completed INTEGER NOT NULL CHECK(is_completed IN (0, 1)) DEFAULT 0,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS study_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    topic_id INTEGER REFERENCES course_topics(id) ON DELETE SET NULL,
+    duration_minutes INTEGER NOT NULL CHECK(duration_minutes > 0 AND duration_minutes <= 600),
+    mode TEXT NOT NULL CHECK(mode IN ('pomodoro', 'revision', 'deep_work')) DEFAULT 'pomodoro',
+    notes TEXT NOT NULL DEFAULT '',
+    logged_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_study_sessions_course ON study_sessions(course_id, logged_at);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    theme TEXT NOT NULL CHECK(theme IN ('light', 'dark', 'system')) DEFAULT 'system',
+    notifications_enabled INTEGER NOT NULL CHECK(notifications_enabled IN (0, 1)) DEFAULT 1,
+    morning_plan_notify INTEGER NOT NULL CHECK(morning_plan_notify IN (0, 1)) DEFAULT 1,
+    evening_checkin_notify INTEGER NOT NULL CHECK(evening_checkin_notify IN (0, 1)) DEFAULT 1,
+    exam_reminder_notify INTEGER NOT NULL CHECK(exam_reminder_notify IN (0, 1)) DEFAULT 1,
+    quiet_hours_start TEXT NOT NULL DEFAULT '22:30',
+    quiet_hours_end TEXT NOT NULL DEFAULT '07:00',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -502,6 +527,12 @@ def _migrate_tables(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute("PRAGMA foreign_keys = ON;")
+
+    roadmap_cols = {row["name"] for row in conn.execute("PRAGMA table_info(placement_roadmaps)").fetchall()}
+    if roadmap_cols and "completed_weeks_json" not in roadmap_cols:
+        conn.execute(
+            "ALTER TABLE placement_roadmaps ADD COLUMN completed_weeks_json TEXT NOT NULL DEFAULT '[]'"
+        )
 
     existing_scale = conn.execute("SELECT COUNT(*) FROM grading_scale").fetchone()[0]
     if existing_scale == 0:

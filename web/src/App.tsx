@@ -12,15 +12,13 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { SignupPage } from './pages/auth/SignupPage';
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 import { ChatPage } from './pages/ChatPage';
+import { MarksPage } from './pages/MarksPage';
 import { OnboardingPage } from './pages/OnboardingPage';
-import {
-  MarksShellPage,
-  MeShellPage,
-  PlacementShellPage,
-  ReviewShellPage,
-  SettingsShellPage,
-  StudyShellPage,
-} from './pages/PlaceholderPages';
+import { PlacementPage } from './pages/PlacementPage';
+import { MeShellPage } from './pages/PlaceholderPages';
+import { ReviewPage } from './pages/ReviewPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { StudyPage } from './pages/StudyPage';
 import { StyleGuidePage } from './pages/StyleGuidePage';
 import { TasksPage } from './pages/TasksPage';
 import { TodayPage } from './pages/TodayPage';
@@ -125,7 +123,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <StudyShellPage />
+                      <StudyPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -135,7 +133,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <PlacementShellPage />
+                      <PlacementPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -165,7 +163,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <MarksShellPage />
+                      <MarksPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -175,7 +173,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <ReviewShellPage />
+                      <ReviewPage />
                     </AppShell>
                   </ProtectedRoute>
                 }
@@ -185,7 +183,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <SettingsShellPage />
+                      <SettingsPage />
                     </AppShell>
                   </ProtectedRoute>
                 }

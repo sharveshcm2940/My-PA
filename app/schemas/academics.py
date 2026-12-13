@@ -360,3 +360,27 @@ class WeakPointReviewRequest(BaseModel):
     recalled_correctly: bool
     student_answer: str = Field(default="", max_length=2000)
     review_date: date | None = None
+
+
+StudySessionMode = Literal["pomodoro", "revision", "deep_work"]
+
+
+class StudySessionCreate(BaseModel):
+    course_id: int = Field(..., gt=0)
+    topic_id: int | None = Field(default=None, gt=0)
+    duration_minutes: int = Field(..., gt=0, le=600)
+    mode: StudySessionMode = "pomodoro"
+    notes: str = Field(default="", max_length=1000)
+
+
+class StudySessionRead(BaseModel):
+    id: int
+    course_id: int
+    course_code: str | None = None
+    course_name: str | None = None
+    topic_id: int | None = None
+    topic_name: str | None = None
+    duration_minutes: int
+    mode: StudySessionMode
+    notes: str
+    logged_at: str

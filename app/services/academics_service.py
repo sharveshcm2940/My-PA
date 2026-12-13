@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
 import json
 import math
 import sqlite3
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.exceptions import ConflictError, NotFoundError, ValidationDomainError
 from app.schemas.academics import (
@@ -34,6 +34,8 @@ from app.schemas.academics import (
     SemesterRecordUpdate,
     StudyPlanDay,
     StudyPlanRequest,
+    StudySessionCreate,
+    StudySessionRead,
     TargetSGPAResponse,
 )
 
@@ -49,11 +51,11 @@ DEFAULT_GRADING_SCALE: tuple[GradingBand, ...] = (
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _round_half_up(value: float, digits: int = 2) -> float:
-    quant = Decimal("1") if digits == 0 else Decimal(f"1.{'0' * digits}")
+    quant = Decimal(1) if digits == 0 else Decimal(f"1.{'0' * digits}")
     return float(Decimal(str(round(value, digits + 6))).quantize(quant, rounding=ROUND_HALF_UP))
 
 
@@ -1255,3 +1257,78 @@ def get_cgpa_summary_from_db(conn: sqlite3.Connection) -> CGPASummary:
     for item in assessments:
         by_course[int(item["course_id"])].append(item)
     return compute_cgpa_summary(sem_records, courses, by_course, bands=bands)
+
+
+def create_study_session(conn: sqlite3.Connection, payload: StudySessionCreate) -> StudySessionRead:
+    course_row = conn.execute("SELECT id, code, name FROM courses WHERE id = ?", (payload.course_id,)).fetchone()
+    if course_row is None:
+        raise NotFoundError(f"Course {payload.course_id} not found.")
+
+    topic_name: str | None = None
+    if payload.topic_id is not None:
+        t_row = conn.execute(
+            "SELECT id, name FROM course_topics WHERE id = ? AND course_id = ?",
+            (payload.topic_id, payload.course_id),
+        ).fetchone()
+        if t_row is None:
+            raise NotFoundError(f"Topic {payload.topic_id} not found under course {payload.course_id}.")
+        topic_name = str(t_row["name"])
+
+    now = _utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO study_sessions (course_id, topic_id, duration_minutes, mode, notes, logged_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (payload.course_id, payload.topic_id, payload.duration_minutes, payload.mode, payload.notes.strip(), now),
+    )
+    return StudySessionRead(
+        id=int(cur.lastrowid),
+        course_id=int(course_row["id"]),
+        course_code=str(course_row["code"]),
+        course_name=str(course_row["name"]),
+        topic_id=payload.topic_id,
+        topic_name=topic_name,
+        duration_minutes=payload.duration_minutes,
+        mode=payload.mode,
+        notes=payload.notes.strip(),
+        logged_at=now,
+    )
+
+
+def list_study_sessions(
+    conn: sqlite3.Connection,
+    *,
+    course_id: int | None = None,
+    limit: int = 50,
+) -> list[StudySessionRead]:
+    where_sql = "WHERE s.course_id = ?" if course_id is not None else ""
+    params: list[object] = [course_id] if course_id is not None else []
+    params.append(limit)
+    rows = conn.execute(
+        f"""
+        SELECT s.*, c.code AS course_code, c.name AS course_name, t.name AS topic_name
+        FROM study_sessions s
+        JOIN courses c ON c.id = s.course_id
+        LEFT JOIN course_topics t ON t.id = s.topic_id
+        {where_sql}
+        ORDER BY s.id DESC
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+    return [
+        StudySessionRead(
+            id=int(r["id"]),
+            course_id=int(r["course_id"]),
+            course_code=str(r["course_code"]),
+            course_name=str(r["course_name"]),
+            topic_id=r["topic_id"],
+            topic_name=r["topic_name"],
+            duration_minutes=int(r["duration_minutes"]),
+            mode=r["mode"],
+            notes=str(r["notes"]),
+            logged_at=str(r["logged_at"]),
+        )
+        for r in rows
+    ]

@@ -106,6 +106,13 @@ class SubjectTimeBreakdown(BaseModel):
     hours: float
 
 
+class DailyReviewDayPoint(BaseModel):
+    date: str
+    label: str
+    completed_count: int
+    minutes: int
+
+
 class WeeklyReviewRead(BaseModel):
     week_start: str
     week_end: str
@@ -114,6 +121,7 @@ class WeeklyReviewRead(BaseModel):
     completion_rate_percent: float
     total_minutes_spent: int
     time_spent_per_subject: list[SubjectTimeBreakdown]
+    daily_breakdown: list[DailyReviewDayPoint] = Field(default_factory=list)
     habit_to_fix: str
     evidence: str
     summary_text: str

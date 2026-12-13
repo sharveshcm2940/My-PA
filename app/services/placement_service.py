@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.exceptions import ConflictError, NotFoundError
 from app.schemas.placement import (
@@ -23,7 +24,14 @@ from app.services import academics_service
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
+
+
+def _today_ist() -> date:
+    try:
+        return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    except ZoneInfoNotFoundError:
+        return datetime.now(UTC).date()
 
 
 def create_topic(conn: sqlite3.Connection, payload: PlacementTopicCreate) -> PlacementTopicRead:
@@ -230,7 +238,12 @@ def _get_effective_cgpa(conn: sqlite3.Connection, override_cgpa: float | None = 
     if override_cgpa is not None:
         return override_cgpa
     summary = academics_service.get_cgpa_summary_from_db(conn)
-    return summary.recorded_cgpa
+    if summary.recorded_cgpa is not None:
+        return summary.recorded_cgpa
+    user_row = conn.execute(
+        "SELECT current_cgpa FROM users WHERE current_cgpa IS NOT NULL ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return float(user_row["current_cgpa"]) if user_row is not None else None
 
 
 def _row_to_company(row: sqlite3.Row, current_cgpa: float | None) -> CompanyTrackerRead:
@@ -252,7 +265,7 @@ def _row_to_company(row: sqlite3.Row, current_cgpa: float | None) -> CompanyTrac
     deadline_reminder: str | None = None
     if row["deadline_date"] and row["status"] in {"target", "applied"}:
         due = date.fromisoformat(str(row["deadline_date"])[:10])
-        days_left = (due - date.today()).days
+        days_left = (due - _today_ist()).days
         if days_left < 0:
             deadline_reminder = f"Deadline passed {abs(days_left)} day(s) ago ({row['deadline_date']}) for {row['company_name']}."
         elif days_left == 0:

@@ -179,6 +179,27 @@ export function MeShellPage() {
           </div>
         </div>
 
+        <div className="grid gap-3 border-t border-[var(--color-border-hairline)] pt-4 sm:grid-cols-3">
+          <Link
+            to="/marks"
+            className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3 text-sm font-semibold text-[var(--color-ink)] no-underline hover:bg-[var(--color-highlighter)]"
+          >
+            Marks &amp; CGPA &rarr;
+          </Link>
+          <Link
+            to="/review"
+            className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3 text-sm font-semibold text-[var(--color-ink)] no-underline hover:bg-[var(--color-highlighter)]"
+          >
+            Weekly Review &rarr;
+          </Link>
+          <Link
+            to="/settings"
+            className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3 text-sm font-semibold text-[var(--color-ink)] no-underline hover:bg-[var(--color-highlighter)]"
+          >
+            Settings &amp; Export &rarr;
+          </Link>
+        </div>
+
         <div className="flex flex-wrap gap-3 border-t border-[var(--color-border-hairline)] pt-4">
           <Link to="/onboarding" className="no-underline">
             <Button variant="secondary" size="sm">

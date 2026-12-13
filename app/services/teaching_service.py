@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
-from typing import Sequence
+from datetime import UTC, date, datetime, timedelta
 
 from app.exceptions import NotFoundError, OllamaUnavailableError, ValidationDomainError
 from app.schemas.academics import (
@@ -26,7 +25,7 @@ _WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def next_spaced_interval(current_step: int, recalled_correctly: bool) -> tuple[int, int, str]:
@@ -92,6 +91,40 @@ def list_due_weak_points(
         LEFT JOIN course_topics t ON t.id = w.topic_id
         WHERE {' AND '.join(clauses)}
         ORDER BY w.next_review_date ASC, w.interval_step ASC, w.id ASC
+        """,
+        params,
+    ).fetchall()
+    return [_row_to_weak_point(r) for r in rows]
+
+
+def list_weak_points(
+    conn: sqlite3.Connection,
+    *,
+    course_id: int | None = None,
+    topic_id: int | None = None,
+    status: str | None = None,
+) -> list[WeakPointRead]:
+    """Return weak points filtered optionally by course_id, topic_id, or status."""
+    clauses: list[str] = []
+    params: list[object] = []
+    if course_id is not None:
+        clauses.append("t.course_id = ?")
+        params.append(course_id)
+    if topic_id is not None:
+        clauses.append("w.topic_id = ?")
+        params.append(topic_id)
+    if status is not None:
+        clauses.append("w.status = ?")
+        params.append(status)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        f"""
+        SELECT w.*, t.name AS topic_name
+        FROM weak_points w
+        LEFT JOIN course_topics t ON t.id = w.topic_id
+        {where_sql}
+        ORDER BY w.status ASC, w.next_review_date ASC, w.id DESC
         """,
         params,
     ).fetchall()

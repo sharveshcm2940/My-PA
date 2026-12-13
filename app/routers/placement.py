@@ -35,6 +35,7 @@ from app.schemas.placement import (
     PracticeLogRead,
     ResumeReviewRead,
     ResumeReviewRequest,
+    RoadmapWeekToggleRequest,
     TopicCategory,
 )
 from app.services import placement_coach_service, placement_service, scheduler_service
@@ -170,6 +171,15 @@ def get_latest_roadmap(db: sqlite3.Connection = Depends(get_db)) -> PlacementRoa
     return placement_coach_service.get_latest_roadmap(db)
 
 
+@router.patch("/roadmap/weeks/{week_number}", response_model=PlacementRoadmapRead)
+def toggle_roadmap_week(
+    week_number: int,
+    payload: RoadmapWeekToggleRequest,
+    db: sqlite3.Connection = Depends(get_db),
+) -> PlacementRoadmapRead:
+    return placement_coach_service.toggle_roadmap_week(db, week_number, payload.completed)
+
+
 @router.post("/daily-practice/generate", response_model=DailyPracticeSetRead)
 def generate_daily_practice(
     practice_date: date | None = Query(default=None),
@@ -199,6 +209,14 @@ def submit_daily_practice(
     return placement_coach_service.submit_daily_practice_results(db, practice_date, payload)
 
 
+@router.get("/mentor", response_model=list[MentorSessionRead])
+def list_coding_mentor_sessions(
+    limit: int = Query(default=15, ge=1, le=50),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[MentorSessionRead]:
+    return placement_coach_service.list_mentor_sessions(db, limit=limit)
+
+
 @router.post("/mentor/start", response_model=MentorSessionRead, status_code=status.HTTP_201_CREATED)
 def start_coding_mentor(
     payload: MentorStartRequest,
@@ -215,6 +233,14 @@ async def reveal_mentor_stage(
     ollama: OllamaClient = Depends(_get_ollama_client),
 ) -> MentorSessionRead:
     return await placement_coach_service.reveal_mentor_stage(db, session_id, payload, ollama)
+
+
+@router.get("/interviews", response_model=list[MockInterviewSessionRead])
+def list_mock_interviews(
+    limit: int = Query(default=20, ge=1, le=50),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[MockInterviewSessionRead]:
+    return placement_coach_service.list_mock_interviews(db, limit=limit)
 
 
 @router.post("/interviews/start", response_model=MockInterviewSessionRead, status_code=status.HTTP_201_CREATED)

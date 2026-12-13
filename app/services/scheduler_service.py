@@ -16,6 +16,7 @@ from app.db import db_session
 from app.exceptions import NotFoundError
 from app.schemas.scheduler import (
     DailyPlanRead,
+    DailyReviewDayPoint,
     DailyReviewRead,
     IncompleteTaskItem,
     OverloadRecommendation,
@@ -975,6 +976,31 @@ def generate_weekly_review(
         f"- One habit to fix next week: {habit_to_fix} (Evidence: {evidence})",
     ]
 
+    day_counts: dict[str, int] = defaultdict(int)
+    day_minutes: dict[str, int] = defaultdict(int)
+    for r in completed_rows:
+        day_key = (
+            str(r["completed_at"])[:10]
+            if r["completed_at"] is not None
+            else (str(r["due_date"])[:10] if r["due_date"] is not None else end_str)
+        )
+        if start_str <= day_key <= end_str:
+            day_counts[day_key] += 1
+            day_minutes[day_key] += int(r["estimated_minutes"])
+
+    daily_breakdown = []
+    for offset in range(7):
+        day_obj = start_date + timedelta(days=offset)
+        day_iso = day_obj.isoformat()
+        daily_breakdown.append(
+            DailyReviewDayPoint(
+                date=day_iso,
+                label=day_obj.strftime("%a"),
+                completed_count=day_counts.get(day_iso, 0),
+                minutes=day_minutes.get(day_iso, 0),
+            )
+        )
+
     return WeeklyReviewRead(
         week_start=start_str,
         week_end=end_str,
@@ -983,6 +1009,7 @@ def generate_weekly_review(
         completion_rate_percent=completion_rate,
         total_minutes_spent=total_minutes_spent,
         time_spent_per_subject=breakdown,
+        daily_breakdown=daily_breakdown,
         habit_to_fix=habit_to_fix,
         evidence=evidence,
         summary_text="\n".join(summary_lines),

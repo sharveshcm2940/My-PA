@@ -32,6 +32,8 @@ from app.schemas.academics import (
     SemesterRecordRead,
     SemesterRecordUpdate,
     StudyPlanRequest,
+    StudySessionCreate,
+    StudySessionRead,
     TargetSGPARequest,
     TargetSGPAResponse,
     TeachingSessionRead,
@@ -266,3 +268,31 @@ def review_weak_point(
     db: sqlite3.Connection = Depends(get_db),
 ) -> WeakPointRead:
     return teaching_service.review_weak_point(db, weak_point_id, payload)
+
+
+@router.get("/weak-points", response_model=list[WeakPointRead])
+def get_all_weak_points(
+    course_id: int | None = Query(default=None, gt=0),
+    topic_id: int | None = Query(default=None, gt=0),
+    status_filter: str | None = Query(default=None, alias="status"),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[WeakPointRead]:
+    return teaching_service.list_weak_points(
+        db, course_id=course_id, topic_id=topic_id, status=status_filter
+    )
+
+
+@router.post("/study-sessions", response_model=StudySessionRead, status_code=status.HTTP_201_CREATED)
+def log_study_session(
+    payload: StudySessionCreate, db: sqlite3.Connection = Depends(get_db)
+) -> StudySessionRead:
+    return academics_service.create_study_session(db, payload)
+
+
+@router.get("/study-sessions", response_model=list[StudySessionRead])
+def get_study_sessions(
+    course_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[StudySessionRead]:
+    return academics_service.list_study_sessions(db, course_id=course_id, limit=limit)

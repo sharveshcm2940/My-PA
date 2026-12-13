@@ -51,3 +51,21 @@
 14. **Chat Context & Offline Resilience:**
     - `POST /chat` uses `get_optional_current_user` so logged-in sessions inject `[STUDENT PROFILE]` (`name`, `college`, `year_of_study`, `target_cgpa`, `weekly_free_hours`, `best_study_time`) into `STUDENT CONTEXT`, while unauthenticated backend API/test callers remain supported. Missing academic/placement sections explicitly emit `"None recorded"` so Ollama responds `"I don't have that"` instead of inventing marks or dates.
     - `GET /chat/status` checks local Ollama reachability and configured model so the Chat page renders a clear offline recovery card alongside `503 ollama_unavailable` error handling; `GET /chat/sessions` lists persistent conversation threads.
+
+
+# Architecture & Product Decisions (Phase 4)
+
+15. **Study Session Tracking (`study_sessions`) & Weak Points Listing:**
+    - Added `study_sessions` (via Alembic `0002_phase4_study_settings`) linked to `courses` (`ON DELETE CASCADE`) and optional `course_topics` (`ON DELETE SET NULL`) so the Pomodoro Focus Timer logs real duration and mode (`pomodoro`, `revision`, `deep_work`) directly against each course.
+    - Added `GET /academics/weak-points` (alongside `/academics/teach/due-reviews`) so Study course cards show total active weak items while the revision queue prioritizes due spaced-repetition prompts (1, 3, 7, 21 days).
+
+16. **Deterministic CGPA, End-Sem Calculator & Placement Cutoff Fallback:**
+    - All SGPA/CGPA calculations (`academics_service.py`) run in deterministic Python with half-up boundary rounding and retake grade replacement; targets exceeding 100% end-sem marks mark `is_feasible = false` cleanly.
+    - `placement_service._get_effective_cgpa` falls back to `users.current_cgpa` when semester records are not yet entered so company cutoff warnings still fire immediately after onboarding.
+
+17. **Placement Roadmap Checklist, Mentor Sessions & Mock Interview History:**
+    - Persisted `completed_weeks_json` on `placement_roadmaps` (`PATCH /placement/roadmap/weeks/{week_number}`), plus `GET /placement/mentor` and `GET /placement/interviews` so Coding Mentor hint-ladder sessions and Mock Interview feedback persist across page reloads.
+    - Company Kanban maps `target` / `applied` -> `Applied`, `oa` -> `Test`, `interview` -> `Interview`, `offer` -> `Offer`, and `rejected` -> `Rejected`, highlighting cutoff and deadline warnings in Pen Red.
+
+18. **Settings, Data Export & Confirmed Account Deletion:**
+    - Added `user_settings` (`theme`, notifications, quiet hours `HH:MM`) and `/settings` (`GET`, `PATCH`, `GET /settings/export`, `DELETE /settings/account`) behind CSRF + cookie authentication. Export excludes all credential hashes and token hashes; account deletion validates matching confirmation email + current password before deleting the user record and clearing auth cookies.

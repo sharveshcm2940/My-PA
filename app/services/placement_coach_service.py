@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
-from typing import Literal
+from datetime import UTC, date, datetime, timedelta
 
 from app.exceptions import NotFoundError, OllamaUnavailableError, ValidationDomainError
 from app.schemas.placement import (
@@ -42,7 +41,7 @@ _WORD_RE = re.compile(r"[a-z0-9_+#]+")
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _extract_json_block(raw: str) -> dict[str, object] | None:
@@ -310,6 +309,7 @@ async def submit_diagnostic(
         id=int(rm_cursor.lastrowid),
         diagnostic_id=diagnostic_id,
         weeks=weeks,
+        completed_weeks=[],
         summary_text=summary_text,
         created_at=now,
     )
@@ -362,17 +362,53 @@ async def submit_diagnostic(
     )
 
 
-def get_latest_roadmap(conn: sqlite3.Connection) -> PlacementRoadmapRead:
-    row = conn.execute("SELECT * FROM placement_roadmaps ORDER BY id DESC LIMIT 1").fetchone()
-    if row is None:
-        raise NotFoundError("No placement roadmap generated yet. Complete the diagnostic first.")
+def _row_to_roadmap(row: sqlite3.Row) -> PlacementRoadmapRead:
+    keys = row.keys()
+    completed_raw = (
+        row["completed_weeks_json"] if "completed_weeks_json" in keys and row["completed_weeks_json"] else "[]"
+    )
     return PlacementRoadmapRead(
         id=row["id"],
         diagnostic_id=row["diagnostic_id"],
         weeks=[RoadmapWeek(**w) for w in json.loads(row["weeks_json"])],
+        completed_weeks=[int(w) for w in json.loads(completed_raw)],
         summary_text=row["summary_text"],
         created_at=row["created_at"],
     )
+
+
+def get_latest_roadmap(conn: sqlite3.Connection) -> PlacementRoadmapRead:
+    row = conn.execute("SELECT * FROM placement_roadmaps ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None:
+        raise NotFoundError("No placement roadmap generated yet. Complete the diagnostic first.")
+    return _row_to_roadmap(row)
+
+
+def toggle_roadmap_week(
+    conn: sqlite3.Connection, week_number: int, completed: bool
+) -> PlacementRoadmapRead:
+    if week_number < 1 or week_number > 12:
+        raise ValidationDomainError("week_number must be between 1 and 12.")
+    row = conn.execute("SELECT * FROM placement_roadmaps ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None:
+        raise NotFoundError("No placement roadmap generated yet. Complete the diagnostic first.")
+    keys = row.keys()
+    done = set(
+        json.loads(
+            row["completed_weeks_json"] if "completed_weeks_json" in keys and row["completed_weeks_json"] else "[]"
+        )
+    )
+    if completed:
+        done.add(week_number)
+    else:
+        done.discard(week_number)
+    sorted_done = sorted(int(w) for w in done)
+    conn.execute(
+        "UPDATE placement_roadmaps SET completed_weeks_json = ? WHERE id = ?",
+        (json.dumps(sorted_done), row["id"]),
+    )
+    updated = conn.execute("SELECT * FROM placement_roadmaps WHERE id = ?", (row["id"],)).fetchone()
+    return _row_to_roadmap(updated)
 
 
 # --- Adaptive Daily Practice Set (1 Aptitude + 1 Coding + 1 Core CS) ---
@@ -631,6 +667,22 @@ def _mentor_read_from_row(row: sqlite3.Row, guidance: str) -> MentorSessionRead:
     )
 
 
+def list_mentor_sessions(conn: sqlite3.Connection, *, limit: int = 15) -> list[MentorSessionRead]:
+    rows = conn.execute(
+        "SELECT * FROM placement_mentor_sessions ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    out: list[MentorSessionRead] = []
+    for row in rows:
+        unlocked = int(row["stage_unlocked"])
+        msg = (
+            "All stages unlocked."
+            if unlocked >= len(MENTOR_STAGES)
+            else f"Next stage available: '{MENTOR_STAGES[unlocked]}'."
+        )
+        out.append(_mentor_read_from_row(row, msg))
+    return out
+
+
 def start_mentor_session(conn: sqlite3.Connection, payload: MentorStartRequest) -> MentorSessionRead:
     """Start a coding mentor session at stage 0 (never giving the solution first)."""
     now = _utc_now_iso()
@@ -785,6 +837,13 @@ def _interview_from_row(row: sqlite3.Row) -> MockInterviewSessionRead:
         created_at=row["created_at"],
         completed_at=row["completed_at"],
     )
+
+
+def list_mock_interviews(conn: sqlite3.Connection, *, limit: int = 20) -> list[MockInterviewSessionRead]:
+    rows = conn.execute(
+        "SELECT * FROM mock_interview_sessions ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    return [_interview_from_row(r) for r in rows]
 
 
 async def start_mock_interview(
