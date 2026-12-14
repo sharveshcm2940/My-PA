@@ -103,6 +103,9 @@ export function SignupPage() {
             type="email"
             placeholder="sharveshcm29@gmail.com"
             autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             onBlur={validateEmail}

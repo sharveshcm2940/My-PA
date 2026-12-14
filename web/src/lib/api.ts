@@ -83,6 +83,22 @@ export async function apiFetch<T>(
     throw new ApiError("Couldn't save that. Check your connection and try again.", 0, 'network_error');
   }
 
+  if (resp.status === 403 && !skipRefresh && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const csrfResp = await fetch('/api/auth/csrf', { credentials: 'include' });
+    if (csrfResp.ok) {
+      const csrfData = (await csrfResp.json()) as { csrf_token?: string };
+      if (csrfData.csrf_token) {
+        setStoredCsrf(csrfData.csrf_token);
+        const retryHeaders = new Headers(options.headers || {});
+        if (options.body && !retryHeaders.has('Content-Type')) {
+          retryHeaders.set('Content-Type', 'application/json');
+        }
+        retryHeaders.set('X-CSRF-Token', csrfData.csrf_token);
+        return apiFetch<T>(path, { ...options, headers: retryHeaders }, { skipRefresh: true });
+      }
+    }
+  }
+
   if (resp.status === 401 && !skipRefresh && !path.startsWith('/auth/refresh') && !path.startsWith('/auth/login')) {
     const refreshCsrf = await ensureCsrfToken();
     const refreshResp = await fetch('/api/auth/refresh', {

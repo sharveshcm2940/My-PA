@@ -140,6 +140,9 @@ export function LoginPage() {
                   label="Email"
                   type="email"
                   autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder="sharveshcm29@gmail.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}

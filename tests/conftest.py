@@ -18,6 +18,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestCli
     db_file = tmp_path / "test_sensei.db"
     monkeypatch.setenv("SENSEI_DB_PATH", str(db_file))
     monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("OLLAMA_MODEL", "test-model")
     monkeypatch.setenv("OLLAMA_EMBED_MODEL", "test-embed")
     get_settings.cache_clear()
