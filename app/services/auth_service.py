@@ -87,7 +87,14 @@ class LoginRateLimiter:
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
         self._lock = Lock()
 
-    def check_and_record(self, key: str, *, max_attempts: int, window_seconds: int) -> None:
+    def check_and_record(
+        self,
+        key: str,
+        *,
+        max_attempts: int,
+        window_seconds: int,
+        action_label: str = "login attempts",
+    ) -> None:
         now = time.monotonic()
         cutoff = now - window_seconds
         with self._lock:
@@ -96,7 +103,7 @@ class LoginRateLimiter:
                 q.popleft()
             if len(q) >= max_attempts:
                 raise RateLimitError(
-                    f"Too many login attempts. Wait {window_seconds} seconds before trying again."
+                    f"Too many {action_label}. Wait {window_seconds} seconds before trying again."
                 )
             q.append(now)
 
@@ -106,6 +113,7 @@ class LoginRateLimiter:
 
 
 login_rate_limiter = LoginRateLimiter()
+chat_rate_limiter = LoginRateLimiter()
 
 
 def row_to_user(row: sqlite3.Row) -> UserRead:

@@ -264,6 +264,7 @@ CREATE TABLE IF NOT EXISTS resume_reviews (
 
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('note', 'conversation_summary')),
     title TEXT NOT NULL DEFAULT '',
     content TEXT NOT NULL,
@@ -274,8 +275,11 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id, id);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
     content TEXT NOT NULL,
@@ -283,6 +287,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_session_created ON chat_messages(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_user_session ON chat_messages(user_id, session_id, id);
 
 CREATE TABLE IF NOT EXISTS daily_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -556,6 +561,16 @@ def _migrate_tables(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE placement_roadmaps ADD COLUMN completed_weeks_json TEXT NOT NULL DEFAULT '[]'"
         )
+
+    mem_cols = {row["name"] for row in conn.execute("PRAGMA table_info(memories)").fetchall()}
+    if mem_cols and "user_id" not in mem_cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id, id)")
+
+    chat_cols = {row["name"] for row in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+    if chat_cols and "user_id" not in chat_cols:
+        conn.execute("ALTER TABLE chat_messages ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_user_session ON chat_messages(user_id, session_id, id)")
 
     existing_scale = conn.execute("SELECT COUNT(*) FROM grading_scale").fetchone()[0]
     if existing_scale == 0:

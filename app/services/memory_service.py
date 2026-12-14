@@ -93,6 +93,8 @@ async def create_memory(
     conn: sqlite3.Connection,
     payload: MemoryCreate,
     ollama_client: OllamaClient | None,
+    *,
+    user_id: int | None = None,
 ) -> MemoryRead:
     text_for_embedding = "\n".join(
         part for part in (payload.title.strip(), payload.tags.strip(), payload.content.strip()) if part
@@ -102,10 +104,11 @@ async def create_memory(
 
     cursor = conn.execute(
         """
-        INSERT INTO memories (kind, title, content, tags, embedding_json, embedding_source, embedding_dim, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO memories (user_id, kind, title, content, tags, embedding_json, embedding_source, embedding_dim, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            user_id,
             payload.kind,
             payload.title.strip(),
             payload.content.strip(),
@@ -120,19 +123,33 @@ async def create_memory(
     return _row_to_memory(row)
 
 
-def list_memories(conn: sqlite3.Connection, *, kind: str | None = None, limit: int = 50) -> list[MemoryRead]:
+def list_memories(
+    conn: sqlite3.Connection,
+    *,
+    kind: str | None = None,
+    limit: int = 50,
+    user_id: int | None = None,
+) -> list[MemoryRead]:
+    owner_clause = "user_id = ?" if user_id is not None else "user_id IS NULL"
+    owner_params: list[object] = [user_id] if user_id is not None else []
     if kind is not None:
         rows = conn.execute(
-            "SELECT * FROM memories WHERE kind = ? ORDER BY id DESC LIMIT ?",
-            (kind, limit),
+            f"SELECT * FROM memories WHERE {owner_clause} AND kind = ? ORDER BY id DESC LIMIT ?",
+            (*owner_params, kind, limit),
         ).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM memories ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM memories WHERE {owner_clause} ORDER BY id DESC LIMIT ?",
+            (*owner_params, limit),
+        ).fetchall()
     return [_row_to_memory(r) for r in rows]
 
 
-def delete_memory(conn: sqlite3.Connection, memory_id: int) -> None:
-    cursor = conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+def delete_memory(conn: sqlite3.Connection, memory_id: int, *, user_id: int | None = None) -> None:
+    if user_id is not None:
+        cursor = conn.execute("DELETE FROM memories WHERE id = ? AND user_id = ?", (memory_id, user_id))
+    else:
+        cursor = conn.execute("DELETE FROM memories WHERE id = ? AND user_id IS NULL", (memory_id,))
     if cursor.rowcount == 0:
         raise NotFoundError(f"Memory {memory_id} not found.")
 
@@ -143,13 +160,22 @@ async def search_memories(
     ollama_client: OllamaClient | None,
     *,
     top_k: int = 5,
+    user_id: int | None = None,
+    min_score: float | None = None,
+    auto_filter: bool = False,
 ) -> list[MemorySearchResult]:
-    """Retrieve the top-k most semantically relevant memories for query."""
-    rows = conn.execute("SELECT * FROM memories ORDER BY id DESC").fetchall()
+    """Retrieve the top-k most semantically relevant memories for `user_id`."""
+    if user_id is not None:
+        rows = conn.execute("SELECT * FROM memories WHERE user_id = ? ORDER BY id DESC", (user_id,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM memories WHERE user_id IS NULL ORDER BY id DESC").fetchall()
     if not rows:
         return []
 
     query_vec, query_source = await embed_text(query, ollama_client)
+    effective_min = min_score
+    if effective_min is None and auto_filter and query_source == "ollama":
+        effective_min = 0.38
     local_query_vec: list[float] | None = None
 
     scored: list[MemorySearchResult] = []
@@ -164,6 +190,9 @@ async def search_memories(
                 part for part in (row["title"], row["tags"], row["content"]) if part
             )
             score = cosine_similarity(local_query_vec, local_hash_embedding(text_for_local))
+
+        if effective_min is not None and score < effective_min:
+            continue
 
         scored.append(
             MemorySearchResult(
@@ -188,12 +217,20 @@ async def summarize_and_store_session(
     session_id: str,
     title: str,
     ollama_client: OllamaClient | None,
+    *,
+    user_id: int | None = None,
 ) -> MemoryRead:
     """Summarize a chat session via Ollama (or deterministic fallback) and store in memories."""
-    rows = conn.execute(
-        "SELECT role, content FROM chat_messages WHERE session_id = ? ORDER BY id ASC",
-        (session_id,),
-    ).fetchall()
+    if user_id is not None:
+        rows = conn.execute(
+            "SELECT role, content FROM chat_messages WHERE session_id = ? AND user_id = ? ORDER BY id ASC",
+            (session_id, user_id),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT role, content FROM chat_messages WHERE session_id = ? AND user_id IS NULL ORDER BY id ASC",
+            (session_id,),
+        ).fetchall()
     if not rows:
         raise NotFoundError(f"No chat messages found for session '{session_id}'.")
 
@@ -230,4 +267,5 @@ async def summarize_and_store_session(
             tags=f"session:{session_id}",
         ),
         ollama_client,
+        user_id=user_id,
     )
