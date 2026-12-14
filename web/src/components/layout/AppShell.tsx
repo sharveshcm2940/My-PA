@@ -7,18 +7,13 @@ import {
   ChatText,
   CheckSquare,
   GearSix,
-  Monitor,
-  Moon,
   Notebook,
   Plus,
   SidebarSimple,
-  Sun,
   SunHorizon,
-  Swatches,
   UserCircle,
   X,
 } from '@phosphor-icons/react';
-import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { ApiError } from '../../lib/api';
 import {
@@ -45,7 +40,6 @@ const SECONDARY_NAV = [
   { to: '/marks', label: 'Marks & CGPA', icon: ChartLineUp },
   { to: '/review', label: 'Weekly Review', icon: Notebook },
   { to: '/settings', label: 'Settings', icon: GearSix },
-  { to: '/styleguide', label: 'Style Guide', icon: Swatches },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -61,7 +55,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickError, setQuickError] = useState('');
 
-  const { mode, cycleMode } = useTheme();
   const { pushToast } = useToast();
   const location = useLocation();
 
@@ -81,9 +74,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [quickAddOpen]);
-
-  const ThemeIcon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
-  const themeLabel = mode === 'dark' ? 'Dark' : mode === 'light' ? 'Light' : 'System';
 
   const handleQuickAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -219,17 +209,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
           </div>
         </div>
-
-        <div className="border-t border-[var(--color-border-hairline)] p-4">
-          <button
-            type="button"
-            onClick={cycleMode}
-            className="press-feedback flex w-full items-center gap-3 rounded-[6px] border-[1.5px] border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-3 py-2 text-sm font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
-          >
-            <ThemeIcon size={18} weight="regular" className="shrink-0" />
-            {!collapsed && <span>Theme: {themeLabel}</span>}
-          </button>
-        </div>
       </aside>
 
       {/* Mobile Top Header */}
@@ -245,20 +224,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             Chat
           </NavLink>
-          <NavLink
-            to="/styleguide"
-            className="rounded-[6px] border border-[var(--color-border-hairline)] px-2.5 py-1 text-sm font-medium text-[var(--color-ink)] no-underline"
-          >
-            Guide
-          </NavLink>
-          <button
-            type="button"
-            onClick={cycleMode}
-            aria-label={`Theme ${themeLabel}`}
-            className="press-feedback rounded-[6px] border border-[var(--color-border-hairline)] p-1.5 text-[var(--color-ink)]"
-          >
-            <ThemeIcon size={18} weight="regular" />
-          </button>
         </div>
       </header>
 

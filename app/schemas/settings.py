@@ -8,12 +8,12 @@ from pydantic import BaseModel, Field
 
 from app.schemas.auth import UserRead
 
-ThemePreference = Literal["light", "dark", "system"]
+ThemePreference = Literal["light"]
 BestStudyTime = Literal["morning", "afternoon", "evening", "night"]
 
 
 class SettingsPreferencesRead(BaseModel):
-    theme: ThemePreference = "system"
+    theme: ThemePreference = "light"
     notifications_enabled: bool = True
     morning_plan_notify: bool = True
     evening_checkin_notify: bool = True

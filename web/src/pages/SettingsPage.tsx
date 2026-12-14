@@ -4,10 +4,7 @@ import {
   ArrowClockwise,
   Bell,
   DownloadSimple,
-  Monitor,
-  Moon,
   SignOut,
-  Sun,
   Trash,
   WarningCircle,
 } from '@phosphor-icons/react';
@@ -21,7 +18,6 @@ import {
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { usePwa } from '../context/PwaContext';
-import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError } from '../lib/api';
 import { reviewAndSettingsApi, type SettingsBundleRead } from '../lib/phase4Api';
@@ -29,7 +25,6 @@ import { reviewAndSettingsApi, type SettingsBundleRead } from '../lib/phase4Api'
 export function SettingsPage() {
   const { logout, logoutAllDevices, refreshUser } = useAuth();
   const { pushSupported, pushSubscribed, vapidEnabled, pushBusy, subscribePush, unsubscribePush } = usePwa();
-  const { mode, setMode } = useTheme();
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
@@ -105,7 +100,7 @@ export function SettingsPage() {
         target_cgpa: targetCgpa.trim() ? Number(targetCgpa) : null,
         weekly_free_hours: weeklyFreeHours.trim() ? Number(weeklyFreeHours) : null,
         best_study_time: bestStudyTime,
-        theme: mode,
+        theme: 'light',
         notifications_enabled: notificationsEnabled,
         morning_plan_notify: morningNotify,
         evening_checkin_notify: eveningNotify,
@@ -120,15 +115,6 @@ export function SettingsPage() {
       pushToast(err instanceof ApiError ? err.message : "Couldn't save settings.", 'error');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleThemeChange = async (nextTheme: ThemeMode) => {
-    setMode(nextTheme);
-    try {
-      await reviewAndSettingsApi.updateSettings({ theme: nextTheme });
-    } catch {
-      // Theme already persisted locally in ThemeContext
     }
   };
 
@@ -246,36 +232,6 @@ export function SettingsPage() {
               <option value="evening">Evening</option>
               <option value="night">Night</option>
             </SelectField>
-          </div>
-        </PaperCard>
-
-        {/* Appearance */}
-        <PaperCard padding="lg" className="flex flex-col gap-3">
-          <h2 className="text-xl">Notebook appearance</h2>
-          <div className="grid grid-cols-3 gap-3">
-            {([
-              { key: 'light', label: 'Paper Light', icon: Sun },
-              { key: 'dark', label: 'Ink Dark', icon: Moon },
-              { key: 'system', label: 'Match System', icon: Monitor },
-            ] as const).map((opt) => {
-              const Icon = opt.icon;
-              const active = mode === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => handleThemeChange(opt.key)}
-                  className={`press-feedback flex flex-col items-center gap-1.5 rounded-[6px] border-[1.5px] p-3 text-sm font-medium ${
-                    active
-                      ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold'
-                      : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)]'
-                  }`}
-                >
-                  <Icon size={20} weight="regular" />
-                  <span>{opt.label}</span>
-                </button>
-              );
-            })}
           </div>
         </PaperCard>
 

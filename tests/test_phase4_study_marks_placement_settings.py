@@ -155,14 +155,14 @@ def test_phase4_cutoff_warnings_roadmap_toggle_and_export_delete(client: TestCli
             "college": "SVCE",
             "current_cgpa": 7.1,
             "target_cgpa": 7.5,
-            "theme": "dark",
+            "theme": "light",
             "quiet_hours_start": "23:00",
             "quiet_hours_end": "06:30",
         },
         headers={"X-CSRF-Token": csrf},
     )
     assert upd.status_code == 200
-    assert upd.json()["preferences"]["theme"] == "dark"
+    assert upd.json()["preferences"]["theme"] == "light"
     assert upd.json()["preferences"]["quiet_hours_start"] == "23:00"
 
     # Company with 7.5 cutoff -> warning fires even without semester_records!

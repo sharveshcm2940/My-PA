@@ -5,14 +5,10 @@ import { PwaBanners } from './components/PwaBanners';
 import { SkeletonCard } from './components/ui';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PwaProvider } from './context/PwaContext';
-import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
 import { TodayPage } from './pages/TodayPage';
 
-const LandingPage = lazy(() =>
-  import('./pages/auth/LandingPage').then((m) => ({ default: m.LandingPage })),
-);
 const OfflinePage = lazy(() =>
   import('./pages/OfflinePage').then((m) => ({ default: m.OfflinePage })),
 );
@@ -56,9 +52,6 @@ const SettingsPage = lazy(() =>
 const MePage = lazy(() =>
   import('./pages/MePage').then((m) => ({ default: m.MePage })),
 );
-const StyleGuidePage = lazy(() =>
-  import('./pages/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })),
-);
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -94,28 +87,27 @@ function PublicOnlyRoute({ children }: { children: ReactNode }) {
 
 export function App() {
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <PwaProvider>
-          <AuthProvider>
-            <BrowserRouter>
-              <PwaBanners />
-              <Suspense
-                fallback={
-                  <div className="mx-auto max-w-[1120px] p-6">
-                    <SkeletonCard rows={4} />
-                  </div>
-                }
-              >
-                <Routes>
-              <Route
-                path="/"
-                element={
-                  <PublicOnlyRoute>
-                    <LandingPage />
-                  </PublicOnlyRoute>
-                }
-              />
+    <ToastProvider>
+      <PwaProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <PwaBanners />
+            <Suspense
+              fallback={
+                <div className="mx-auto max-w-[1120px] p-6">
+                  <SkeletonCard rows={4} />
+                </div>
+              }
+            >
+              <Routes>
+                <Route
+                  path="/"
+                  element={
+                    <PublicOnlyRoute>
+                      <Navigate to="/login" replace />
+                    </PublicOnlyRoute>
+                  }
+                />
               <Route
                 path="/login"
                 element={
@@ -234,14 +226,6 @@ export function App() {
                   </ProtectedRoute>
                 }
               />
-              <Route
-                path="/styleguide"
-                element={
-                  <AppShell>
-                    <StyleGuidePage />
-                  </AppShell>
-                }
-              />
               <Route path="/offline" element={<OfflinePage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
@@ -250,7 +234,6 @@ export function App() {
           </AuthProvider>
         </PwaProvider>
       </ToastProvider>
-    </ThemeProvider>
   );
 }
 

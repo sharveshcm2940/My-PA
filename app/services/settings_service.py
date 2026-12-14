@@ -25,7 +25,7 @@ def _ensure_settings_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
     if row is None:
         now = _utc_now_iso()
         conn.execute(
-            "INSERT INTO user_settings (user_id, updated_at) VALUES (?, ?)",
+            "INSERT INTO user_settings (user_id, theme, updated_at) VALUES (?, 'light', ?)",
             (user_id, now),
         )
         row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
@@ -34,7 +34,7 @@ def _ensure_settings_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
 
 def _row_to_prefs(row: sqlite3.Row) -> SettingsPreferencesRead:
     return SettingsPreferencesRead(
-        theme=row["theme"],
+        theme="light",
         notifications_enabled=bool(row["notifications_enabled"]),
         morning_plan_notify=bool(row["morning_plan_notify"]),
         evening_checkin_notify=bool(row["evening_checkin_notify"]),
@@ -120,7 +120,7 @@ def update_settings_bundle(
             WHERE user_id = ?
             """,
             (
-                fields.get("theme", pref_row["theme"]),
+                "light",
                 int(bool(fields.get("notifications_enabled", bool(pref_row["notifications_enabled"])))),
                 int(bool(fields.get("morning_plan_notify", bool(pref_row["morning_plan_notify"])))),
                 int(bool(fields.get("evening_checkin_notify", bool(pref_row["evening_checkin_notify"])))),

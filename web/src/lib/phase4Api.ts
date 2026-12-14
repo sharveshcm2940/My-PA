@@ -1,6 +1,7 @@
 import { apiFetch, ApiError } from './api';
 import { enqueueOfflineMutation } from './offlineQueue';
-import type { ThemeMode } from '../context/ThemeContext';
+
+export type ThemeMode = 'light';
 
 // --- Academics & Study ---
 export type AssessmentKind = 'exam' | 'midterm' | 'quiz' | 'assignment' | 'lab' | 'project' | 'other';
