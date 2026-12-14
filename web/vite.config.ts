@@ -89,6 +89,7 @@ export default defineConfig({
   },
   preview: {
     port: 4173,
+    allowedHosts: ['.ts.net', 'localhost', '127.0.0.1'],
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',
