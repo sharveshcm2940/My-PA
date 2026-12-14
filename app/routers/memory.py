@@ -22,12 +22,7 @@ router = APIRouter(prefix="/memory", tags=["memory"])
 
 
 def _get_ollama_client(settings: Settings = Depends(get_settings)) -> OllamaClient:
-    return OllamaClient(
-        base_url=settings.ollama_base_url,
-        model=settings.ollama_model,
-        embed_model=settings.ollama_embed_model,
-        timeout_seconds=settings.ollama_timeout_seconds,
-    )
+    return OllamaClient.from_settings(settings)
 
 
 @router.post("", response_model=MemoryRead, status_code=status.HTTP_201_CREATED)

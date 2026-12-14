@@ -18,7 +18,7 @@ from app.schemas.academics import (
     WeakPointRead,
     WeakPointReviewRequest,
 )
-from app.services.ollama_client import OllamaClient
+from app.services.ollama_client import OllamaClient, call_json_with_repair
 
 SPACED_INTERVALS_DAYS: tuple[int, ...] = (1, 3, 7, 21)
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -131,20 +131,28 @@ def list_weak_points(
     return [_row_to_weak_point(r) for r in rows]
 
 
-def _extract_json_block(raw: str) -> dict[str, object] | None:
-    text = raw.strip()
-    if text.startswith("```"):
-        lines = [ln for ln in text.splitlines() if not ln.strip().startswith("```")]
-        text = "\n".join(lines).strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        parsed = json.loads(text[start : end + 1])
-        return parsed if isinstance(parsed, dict) else None
-    except json.JSONDecodeError:
-        return None
+def _validate_lesson_payload(parsed: dict[str, object]) -> tuple[str, list[QuizQuestion]]:
+    exp = parsed.get("explanation")
+    raw_qs = parsed.get("questions")
+    if not isinstance(exp, str) or len(exp.strip()) < 15:
+        raise ValueError("explanation must be a non-empty string")
+    if not isinstance(raw_qs, list) or len(raw_qs) < 2:
+        raise ValueError("questions must be a list of 2-3 items")
+    seen_q: set[str] = set()
+    parsed_qs: list[QuizQuestion] = []
+    for q in raw_qs[:3]:
+        if not isinstance(q, dict) or not q.get("question") or not q.get("expected_answer"):
+            continue
+        q_text = str(q["question"]).strip()
+        a_text = str(q["expected_answer"]).strip()
+        key = q_text.lower()
+        if key in seen_q:
+            continue
+        seen_q.add(key)
+        parsed_qs.append(QuizQuestion(question=q_text, expected_answer=a_text))
+    if len(parsed_qs) < 2:
+        raise ValueError("need at least 2 distinct quiz questions with expected_answer")
+    return exp.strip(), parsed_qs
 
 
 def _fallback_lesson(course_name: str, topic_name: str) -> tuple[str, list[QuizQuestion]]:
@@ -225,37 +233,28 @@ async def start_teaching_session(
 
     if ollama_client is not None:
         try:
-            raw_reply = await ollama_client.chat_once(
+            lesson = await call_json_with_repair(
+                ollama_client,
                 [
                     {
                         "role": "system",
                         "content": (
                             "You are a concise first-principles college teacher. Return strict JSON only with keys "
-                            "'explanation' (simple first-principles explanation with 1 concrete example) and "
-                            "'questions' (list of 2-3 objects with 'question' and 'expected_answer')."
+                            "'explanation' (simple first-principles explanation with 1 concrete example, <= 180 words) and "
+                            "'questions' (list of 2-3 distinct objects with 'question' and 'expected_answer')."
                         ),
                     },
                     {
                         "role": "user",
                         "content": f"Teach topic '{topic_name}' from course '{course_label}'.",
                     },
-                ]
+                ],
+                _validate_lesson_payload,
+                '{"explanation": "string", "questions": [{"question": "string", "expected_answer": "string"}, {"question": "string", "expected_answer": "string"}]}',
             )
-            parsed = _extract_json_block(raw_reply)
-            if parsed and isinstance(parsed.get("explanation"), str) and isinstance(parsed.get("questions"), list):
-                parsed_qs: list[QuizQuestion] = []
-                for q in parsed["questions"][:3]:
-                    if isinstance(q, dict) and q.get("question") and q.get("expected_answer"):
-                        parsed_qs.append(
-                            QuizQuestion(
-                                question=str(q["question"]).strip(),
-                                expected_answer=str(q["expected_answer"]).strip(),
-                            )
-                        )
-                if parsed_qs:
-                    explanation = parsed["explanation"].strip()
-                    questions = parsed_qs
-                    source = "ollama"
+            if lesson is not None:
+                explanation, questions = lesson
+                source = "ollama"
         except OllamaUnavailableError:
             pass
 
@@ -354,7 +353,19 @@ async def submit_teaching_session(
                     }
                     for q, ans in zip(questions, payload.answers)
                 ]
-                raw = await ollama_client.chat_once(
+                def _validate_evals(parsed: dict[str, object]) -> list[tuple[bool, str]]:
+                    raw_res = parsed.get("results")
+                    if not isinstance(raw_res, list) or len(raw_res) != len(questions):
+                        raise ValueError(f"results must have length {len(questions)}")
+                    out: list[tuple[bool, str]] = []
+                    for r in raw_res:
+                        if not isinstance(r, dict) or "is_correct" not in r:
+                            raise ValueError("each item requires boolean is_correct and feedback")
+                        out.append((bool(r["is_correct"]), str(r.get("feedback", "")).strip() or "Reviewed."))
+                    return out
+
+                llm_evals = await call_json_with_repair(
+                    ollama_client,
                     [
                         {
                             "role": "system",
@@ -364,14 +375,10 @@ async def submit_teaching_session(
                             ),
                         },
                         {"role": "user", "content": json.dumps(prompt_items)},
-                    ]
+                    ],
+                    _validate_evals,
+                    '{"results": [{"is_correct": true, "feedback": "string"}]}',
                 )
-                parsed = _extract_json_block(raw)
-                if parsed and isinstance(parsed.get("results"), list) and len(parsed["results"]) == len(questions):
-                    llm_evals = [
-                        (bool(r.get("is_correct", False)), str(r.get("feedback", "")).strip() or "Reviewed.")
-                        for r in parsed["results"]
-                    ]
             except OllamaUnavailableError:
                 llm_evals = None
 

@@ -484,34 +484,41 @@ export async function streamSenseiChat(
   const decoder = new TextDecoder();
   let buffer = '';
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    let sepIndex = buffer.indexOf('\n\n');
-    while (sepIndex !== -1) {
-      const rawEvent = buffer.slice(0, sepIndex).trim();
-      buffer = buffer.slice(sepIndex + 2);
-      for (const line of rawEvent.split('\n')) {
-        if (!line.startsWith('data:')) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr) continue;
-        const evt = JSON.parse(jsonStr) as {
-          type: 'token' | 'done' | 'error';
-          content?: string;
-          message?: string;
-          retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
-        };
-        if (evt.type === 'token' && evt.content) {
-          handlers.onToken(evt.content);
-        } else if (evt.type === 'error') {
-          throw new ApiError(evt.message || 'Ollama stream interrupted.', 503, 'stream_error');
-        } else if (evt.type === 'done') {
-          handlers.onDone?.(evt.retrieved_memories || []);
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const rawEvent = buffer.slice(0, sepIndex).trim();
+        buffer = buffer.slice(sepIndex + 2);
+        for (const line of rawEvent.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          const evt = JSON.parse(jsonStr) as {
+            type: 'token' | 'done' | 'error';
+            content?: string;
+            message?: string;
+            retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
+          };
+          if (evt.type === 'token' && evt.content) {
+            handlers.onToken(evt.content);
+          } else if (evt.type === 'error') {
+            throw new ApiError(evt.message || 'Ollama stream interrupted.', 503, 'stream_error');
+          } else if (evt.type === 'done') {
+            handlers.onDone?.(evt.retrieved_memories || []);
+          }
         }
+        sepIndex = buffer.indexOf('\n\n');
       }
-      sepIndex = buffer.indexOf('\n\n');
     }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return;
+    }
+    throw err;
   }
 }

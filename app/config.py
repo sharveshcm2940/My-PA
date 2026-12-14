@@ -81,6 +81,13 @@ class Settings:
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:sensei@localhost"
+    ollama_keep_alive: str = "15m"
+    ollama_num_ctx: int = 4096
+    ollama_temperature: float = 0.2
+    ollama_top_p: float = 0.85
+    ollama_num_predict: int = 420
+    chat_rate_limit_max: int = 30
+    chat_rate_limit_window_seconds: int = 60
 
 
 def _resolve_path(raw: str | None, default_rel: str) -> Path:
@@ -151,6 +158,13 @@ def load_settings() -> Settings:
         vapid_public_key=os.getenv("VAPID_PUBLIC_KEY", "").strip(),
         vapid_private_key=os.getenv("VAPID_PRIVATE_KEY", "").strip(),
         vapid_subject=os.getenv("VAPID_SUBJECT", "mailto:sensei@localhost").strip() or "mailto:sensei@localhost",
+        ollama_keep_alive=os.getenv("OLLAMA_KEEP_ALIVE", "15m").strip() or "15m",
+        ollama_num_ctx=_parse_int(os.getenv("OLLAMA_NUM_CTX"), 4096, 512, 32768),
+        ollama_temperature=_parse_float(os.getenv("OLLAMA_TEMPERATURE"), 0.2, 0.0),
+        ollama_top_p=_parse_float(os.getenv("OLLAMA_TOP_P"), 0.85, 0.05),
+        ollama_num_predict=_parse_int(os.getenv("OLLAMA_NUM_PREDICT"), 420, 64, 4096),
+        chat_rate_limit_max=_parse_int(os.getenv("CHAT_RATE_LIMIT_MAX"), 30, 1, 1000),
+        chat_rate_limit_window_seconds=_parse_int(os.getenv("CHAT_RATE_LIMIT_WINDOW_SECONDS"), 60, 1, 3600),
     )
 
 

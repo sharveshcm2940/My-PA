@@ -71,6 +71,7 @@ export function ChatPage() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [historyError, setHistoryError] = useState('');
   const [chatError, setChatError] = useState('');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState('');
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [listening, setListening] = useState(false);
@@ -142,6 +143,10 @@ export function ChatPage() {
     async (textToSend: string) => {
       const trimmed = textToSend.trim();
       if (!trimmed || streaming) return;
+      if (trimmed.length > 8000) {
+        setChatError('Keep your message under 8,000 characters so Sensei can process it reliably.');
+        return;
+      }
 
       if (!navigator.onLine) {
         setChatError("You're offline. Reconnect to reach your local Ollama session.");
@@ -149,6 +154,7 @@ export function ChatPage() {
       }
 
       setChatError('');
+      setLastFailedPrompt('');
       setInput('');
 
       const userMsg: ChatMessageRead = {
@@ -197,9 +203,10 @@ export function ChatPage() {
         );
       } catch (err) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantPlaceholderId || m.content.length > 0));
+        setLastFailedPrompt(trimmed);
         if (err instanceof ApiError && (err.status === 503 || err.code === 'ollama_unavailable')) {
           setChatError(
-            `Ollama is offline (${status?.base_url || 'http://localhost:11434'}). Start Ollama locally, then click Retry.`,
+            `${err.message || `Ollama is offline (${status?.base_url || 'http://localhost:11434'}).`} Fix it, then click Retry.`,
           );
           checkHealth();
         } else {
@@ -423,9 +430,16 @@ export function ChatPage() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border-[1.5px] border-[var(--color-pen-red)] bg-[var(--color-pen-red-tint)] px-4 py-2.5 text-sm text-[var(--color-pen-red-text)]"
         >
           <span>{chatError}</span>
-          <Button variant="secondary" size="sm" onClick={checkHealth}>
-            Check Ollama
-          </Button>
+          <div className="flex items-center gap-2">
+            {lastFailedPrompt && (
+              <Button variant="highlighter" size="sm" onClick={() => sendMessage(lastFailedPrompt)}>
+                Retry message
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={checkHealth}>
+              Check Ollama
+            </Button>
+          </div>
         </div>
       )}
 

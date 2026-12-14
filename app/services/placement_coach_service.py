@@ -33,7 +33,7 @@ from app.schemas.placement import (
     RoadmapWeek,
     TopicDiagnosticScore,
 )
-from app.services.ollama_client import OllamaClient
+from app.services.ollama_client import OllamaClient, call_json_with_repair
 
 MENTOR_STAGES: tuple[MentorStage, ...] = ("hint_1", "hint_2", "approach", "code")
 CORE_CATEGORIES: tuple[str, ...] = ("aptitude", "dsa", "core_cs", "sql", "hr", "communication")
@@ -1016,7 +1016,8 @@ async def respond_mock_interview(
     if ollama_client is not None:
         try:
             transcript = "\n".join(f"Q{t.question_number}: {t.question}\nA: {t.answer}" for t in turns)
-            raw = await ollama_client.chat_once(
+            feedback = await call_json_with_repair(
+                ollama_client,
                 [
                     {
                         "role": "system",
@@ -1027,11 +1028,10 @@ async def respond_mock_interview(
                         ),
                     },
                     {"role": "user", "content": transcript},
-                ]
+                ],
+                lambda parsed: InterviewFeedback(**parsed),  # type: ignore[arg-type]
+                '{"correctness_score": 0, "correctness_feedback": "str", "clarity_score": 0, "clarity_feedback": "str", "confidence_score": 0, "confidence_feedback": "str", "overall_verdict": "str"}',
             )
-            parsed = _extract_json_block(raw)
-            if parsed:
-                feedback = InterviewFeedback(**parsed)  # type: ignore[arg-type]
         except (OllamaUnavailableError, ValueError, TypeError):
             feedback = None
 
@@ -1155,7 +1155,17 @@ async def review_resume(
     if ollama_client is not None:
         try:
             numbered_text = "\n".join(f"{n}: {txt}" for n, txt in numbered_lines)
-            raw = await ollama_client.chat_once(
+
+            def _validate_resume(parsed: dict[str, object]) -> tuple[list[ResumeLineFix], str]:
+                raw_fixes = parsed.get("fixes")
+                if not isinstance(raw_fixes, list) or not raw_fixes:
+                    raise ValueError("fixes must be a non-empty list")
+                parsed_fixes = [ResumeLineFix(**item) for item in raw_fixes]
+                summ = str(parsed.get("summary") or f"Reviewed {len(numbered_lines)} lines.")
+                return parsed_fixes, summ
+
+            res = await call_json_with_repair(
+                ollama_client,
                 [
                     {
                         "role": "system",
@@ -1169,15 +1179,13 @@ async def review_resume(
                         "role": "user",
                         "content": f"Target role: {payload.target_role}\n\nResume lines:\n{numbered_text}",
                     },
-                ]
+                ],
+                _validate_resume,
+                '{"fixes": [{"line_number": 1, "original_line": "str", "issue": "str", "suggested_fix": "str", "priority": "high"}], "summary": "str"}',
             )
-            parsed = _extract_json_block(raw)
-            if parsed and isinstance(parsed.get("fixes"), list):
-                parsed_fixes = [ResumeLineFix(**item) for item in parsed["fixes"]]
-                if parsed_fixes:
-                    fixes = parsed_fixes
-                    source = "ollama"
-                    summary = str(parsed.get("summary") or f"Reviewed {len(numbered_lines)} lines.")
+            if res is not None:
+                fixes, summary = res
+                source = "ollama"
         except (OllamaUnavailableError, ValueError, TypeError):
             fixes = []
 
