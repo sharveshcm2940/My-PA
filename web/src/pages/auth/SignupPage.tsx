@@ -101,7 +101,7 @@ export function SignupPage() {
           <InputField
             label="Email"
             type="email"
-            placeholder="sharvesh@svce.ac.in"
+            placeholder="sharveshcm29@gmail.com"
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}

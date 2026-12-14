@@ -43,7 +43,7 @@ def load_system_prompt(path: Path) -> str:
         if text:
             return text
     return (
-        'You are "Sensei", a personal mentor, teacher, and commander for a college student. '
+        'You are "iduppu azhagi", a personal mentor, teacher, and commander for a college student. '
         "Use only verified student records; never guess marks or dates."
     )
 

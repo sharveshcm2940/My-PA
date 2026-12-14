@@ -22,8 +22,8 @@ from app.schemas.auth import (
 from app.services import auth_service, onboarding_service
 from app.services.mailer_service import MailerService
 
-DEMO_EMAIL = "sharvesh@svce.ac.in"
-DEMO_PASSWORD = "CampusNote!2026"
+DEMO_EMAIL = "sharveshcm29@gmail.com"
+DEMO_PASSWORD = "Sharvesh@2007"
 
 
 def seed_demo() -> None:
@@ -33,8 +33,8 @@ def seed_demo() -> None:
 
     with db_session(settings.db_path) as conn:
         existing = conn.execute(
-            "SELECT id, onboarding_completed FROM users WHERE LOWER(email) = ?",
-            (DEMO_EMAIL,),
+            "SELECT id, email, onboarding_completed FROM users WHERE LOWER(email) IN (?, ?)",
+            (DEMO_EMAIL, "sharvesh@svce.ac.in"),
         ).fetchone()
 
         if existing is None:
@@ -53,9 +53,12 @@ def seed_demo() -> None:
             conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?", (user_id,))
         else:
             user_id = int(existing["id"])
-            conn.execute("UPDATE users SET email_verified = 1 WHERE id = ?", (user_id,))
+            conn.execute(
+                "UPDATE users SET email = ?, password_hash = ?, email_verified = 1, failed_login_attempts = 0, locked_until = NULL WHERE id = ?",
+                (DEMO_EMAIL, auth_service.hash_password(DEMO_PASSWORD), user_id),
+            )
             if bool(existing["onboarding_completed"]):
-                print(f"Demo account {DEMO_EMAIL} already seeded and onboarded.")
+                print(f"Demo account {DEMO_EMAIL} already seeded and onboarded (credentials synced).")
                 return
 
         onboarding_service.save_step(

@@ -92,8 +92,8 @@ Create the verified demo account and Semester 6 starter plan idempotently:
 .\.venv\Scripts\python.exe scripts/seed_demo.py
 ```
 
-- **Demo Email:** `sharvesh@svce.ac.in`
-- **Demo Password:** `CampusNote!2026`
+- **Demo Email:** `sharveshcm29@gmail.com`
+- **Demo Password:** `Sharvesh@2007`
 
 ## Environment Variables (`.env`)
 

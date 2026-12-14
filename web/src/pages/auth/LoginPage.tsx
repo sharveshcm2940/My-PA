@@ -140,7 +140,7 @@ export function LoginPage() {
                   label="Email"
                   type="email"
                   autoComplete="email"
-                  placeholder="sharvesh@svce.ac.in"
+                  placeholder="sharveshcm29@gmail.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   onBlur={validateEmail}

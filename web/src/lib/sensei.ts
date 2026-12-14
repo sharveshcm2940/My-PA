@@ -446,7 +446,7 @@ export async function streamSenseiChat(
     if (err instanceof DOMException && err.name === 'AbortError') {
       return;
     }
-    throw new ApiError("Couldn't reach Sensei. Check your connection and try again.", 0, 'network_error');
+    throw new ApiError("Couldn't reach iduppu azhagi. Check your connection and try again.", 0, 'network_error');
   }
 
   if (resp.status === 401 && !skipRefresh) {
@@ -464,7 +464,7 @@ export async function streamSenseiChat(
   }
 
   if (!resp.ok) {
-    let msg = "Couldn't reach Sensei right now.";
+    let msg = "Couldn't reach iduppu azhagi right now.";
     let code = 'chat_error';
     try {
       const parsed = (await resp.json()) as { error?: { message?: string; code?: string } };
@@ -477,7 +477,7 @@ export async function streamSenseiChat(
   }
 
   if (!resp.body) {
-    throw new ApiError('No stream body received from Sensei.', 500, 'stream_empty');
+    throw new ApiError('No stream body received from iduppu azhagi.', 500, 'stream_empty');
   }
 
   const reader = resp.body.getReader();

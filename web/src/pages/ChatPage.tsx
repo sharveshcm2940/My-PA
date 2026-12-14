@@ -144,7 +144,7 @@ export function ChatPage() {
       const trimmed = textToSend.trim();
       if (!trimmed || streaming) return;
       if (trimmed.length > 8000) {
-        setChatError('Keep your message under 8,000 characters so Sensei can process it reliably.');
+        setChatError('Keep your message under 8,000 characters so iduppu azhagi can process it reliably.');
         return;
       }
 
@@ -277,10 +277,10 @@ export function ChatPage() {
             aria-hidden="true"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-highlighter)] font-heading text-lg font-bold text-[var(--color-highlighter-ink)]"
           >
-            S
+            IA
           </div>
           <div>
-            <h1 className="text-2xl sm:text-3xl">Sensei</h1>
+            <h1 className="text-2xl sm:text-3xl">iduppu azhagi</h1>
             <p className="text-sm text-[var(--color-ink-muted)]">
               Mentor, teacher, and commander. Replies use your stored marks, tasks, and dates.
             </p>
@@ -363,7 +363,7 @@ export function ChatPage() {
             <div>
               <h2 className="text-xl">Open page. Ask plainly.</h2>
               <p className="mt-1 max-w-xl text-sm text-[var(--color-ink-muted)]">
-                Ask what to tackle next, ask for a first-principles explanation with practice questions, or ask where your marks stand. If a mark or date is missing from your records, Sensei will say so instead of guessing.
+                Ask what to tackle next, ask for a first-principles explanation with practice questions, or ask where your marks stand. If a mark or date is missing from your records, iduppu azhagi will say so instead of guessing.
               </p>
               <MarginNote text="pick a prompt below or type yours" arrowDirection="down" className="mt-2" />
             </div>
@@ -389,11 +389,11 @@ export function ChatPage() {
                         : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)]'
                     }`}
                   >
-                    {isAssistant ? 'S' : userInitials}
+                    {isAssistant ? 'IA' : userInitials}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-ink-muted)]">
-                      <span>{isAssistant ? 'Sensei' : user?.name || 'You'}</span>
+                      <span>{isAssistant ? 'iduppu azhagi' : user?.name || 'You'}</span>
                     </div>
                     {msg.content ? (
                       <div className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-[var(--color-ink)]">
@@ -468,7 +468,7 @@ export function ChatPage() {
         >
           <div className="flex-1">
             <label htmlFor="sensei-chat-input" className="sr-only">
-              Message Sensei
+              Message iduppu azhagi
             </label>
             <textarea
               id="sensei-chat-input"
@@ -481,7 +481,7 @@ export function ChatPage() {
                   sendMessage(input);
                 }
               }}
-              placeholder="Ask Sensei what to do next, quiz you on a topic, or check a deadline..."
+              placeholder="Ask iduppu azhagi what to do next, quiz you on a topic, or check a deadline..."
               className="w-full resize-none rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-3 py-2 text-base text-[var(--color-ink)] placeholder:text-[var(--color-ink-muted)]"
             />
           </div>

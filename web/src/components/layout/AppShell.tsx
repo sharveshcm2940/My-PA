@@ -36,7 +36,7 @@ const PRIMARY_NAV = [
 ] as const;
 
 const SECONDARY_NAV = [
-  { to: '/chat', label: 'Chat with Sensei', icon: ChatText },
+  { to: '/chat', label: 'Chat with iduppu azhagi', icon: ChatText },
   { to: '/marks', label: 'Marks & CGPA', icon: ChartLineUp },
   { to: '/review', label: 'Weekly Review', icon: Notebook },
   { to: '/settings', label: 'Settings', icon: GearSix },

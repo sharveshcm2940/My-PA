@@ -243,7 +243,7 @@ def test_chat_streaming_injects_context_and_persists_history(client: TestClient)
 
         # Verify system prompt and context injection
         system_msg = captured_messages[0]["content"]
-        assert "Sensei" in system_msg
+        assert "iduppu azhagi" in system_msg
         assert "Practice array logic without AI" in system_msg
         assert "Midterm Exam" in system_msg
         assert "16.0/20.0" in system_msg

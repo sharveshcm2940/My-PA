@@ -449,7 +449,7 @@ export function TodayPage() {
                 className="inline-flex items-center gap-1.5 font-medium text-[var(--color-sky-blue)] no-underline hover:underline"
               >
                 <ChatText size={16} weight="regular" />
-                <span>Ask Sensei about today</span>
+                <span>Ask iduppu azhagi about today</span>
               </Link>
               <Link
                 to="/tasks"
