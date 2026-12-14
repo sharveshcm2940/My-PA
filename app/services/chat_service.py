@@ -133,6 +133,13 @@ def _build_context_sections(
     recorded_cgpa = cgpa_summary.recorded_cgpa
     completed_credits = float(cgpa_summary.completed_credits)
 
+    sem_groups: dict[int, list] = {}
+    for c in courses:
+        sem_groups.setdefault(int(c.semester), []).append(c)
+    latest_sem = max(sem_groups) if sem_groups else None
+    latest_sem_courses = sem_groups.get(latest_sem, []) if latest_sem is not None else []
+    latest_sem_credits = round(sum(float(c.credits) for c in latest_sem_courses), 2)
+
     acad_lines = [
         f"Recorded CGPA: {recorded_cgpa if recorded_cgpa is not None else 'Unknown'}",
         f"Completed Semesters Count: {len(sem_records)}",
@@ -141,6 +148,11 @@ def _build_context_sections(
         f"Recorded Courses Count: {len(courses)}",
         f"Total Active Semester Credits: {active_credits_total}",
     ]
+    if latest_sem is not None:
+        acad_lines.append(
+            f"Semester {latest_sem} Summary: Semester {latest_sem} Courses Count = {len(latest_sem_courses)} | "
+            f"Total Semester {latest_sem} Credits = {latest_sem_credits}"
+        )
 
     # Precomputed deterministic target math so model never guesses arithmetic
     if recorded_cgpa is not None and active_credits_total > 0 and target_cgpa is not None:
@@ -282,9 +294,17 @@ def _build_context_sections(
             "Recent mock test scores: "
             + "; ".join(f"{m['title']} ({m['score']}/{m['max_score']})" for m in recent_mocks[:3])
         )
+    stage_labels = {
+        "target": "target (not yet applied)",
+        "applied": "applied",
+        "oa": "Online Assessment (OA)",
+        "interview": "interview",
+        "offer": "offer received",
+        "rejected": "rejected",
+    }
     companies = placement.get("companies", [])
     if companies:
-        place_lines.append("Target companies:")
+        place_lines.append(f"Target companies ({len(companies)} total):")
         for c in companies:
             min_cg = c["min_cgpa"]
             if min_cg is not None and recorded_cgpa is not None:
@@ -295,9 +315,11 @@ def _build_context_sections(
                 )
             else:
                 elig = "cutoff=none"
+            stage_text = stage_labels.get(str(c["status"]), str(c["status"]))
             place_lines.append(
-                f"- {_sanitize_data_text(c['company_name'], max_len=60)} | {_sanitize_data_text(c['role'], max_len=60)} | "
-                f"stage={c['status']} | min_cgpa={min_cg} | {elig} | "
+                f"- Company={_sanitize_data_text(c['company_name'], max_len=60)} | "
+                f"Role={_sanitize_data_text(c['role'], max_len=60)} | "
+                f"Stage={stage_text} | min_cgpa={min_cg} | {elig} | "
                 f"deadline={_format_days_delta(c['deadline_date'], ref_date)} | rounds={','.join(c['rounds']) or 'TBD'}"
             )
     cutoff_warnings = placement.get("cutoff_warnings", [])
