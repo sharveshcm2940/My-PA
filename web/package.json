@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "clean": "node -e \"const fs=require('fs'); for (const p of ['dist','.vite','tsconfig.tsbuildinfo','coverage']) fs.rmSync(p,{recursive:true,force:true})\""
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.2.5",

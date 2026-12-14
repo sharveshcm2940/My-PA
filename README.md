@@ -17,9 +17,11 @@ Sensei/
 │   ├── schemas/                 # Pydantic v2 validation models
 │   └── services/                # Auth/JWT/CSRF, CGPA math, spaced repetition, placement coach, Ollama client, push dispatcher
 ├── alembic/                     # Database migrations (0001..0003)
+├── frontend/                    # Legacy static fallback UI served at :8000/ (verified by tests/test_frontend.py)
 ├── prompts/
 │   └── system.txt               # Sensei mentor/teacher/commander system prompt
 ├── scripts/
+│   ├── clean.py                 # Removes local Python caches and frontend build outputs safely
 │   ├── generate_vapid_keys.py   # Offline ECDSA P-256 VAPID keypair generator for Web Push
 │   ├── generate_pwa_icons.py    # Generates 192/512/maskable/Apple-touch notebook icons
 │   └── seed_demo.py             # Idempotent demo account & Semester 6 seed script
@@ -30,10 +32,11 @@ Sensei/
 │   │   ├── components/          # Campus Notebook UI primitives, AppShell, EveningCheckin, PwaBanners
 │   │   ├── context/             # AuthContext, ThemeContext, ToastContext, PwaContext
 │   │   ├── lib/                 # apiFetch (CSRF + refresh), offlineQueue (IndexedDB + conflict handling), domain clients
-│   │   ├── pages/               # Today, Tasks, Chat, Study, Marks, Placement, Review, Settings, Auth & Onboarding
+│   │   ├── pages/               # Today, Tasks, Chat, Study, Marks, Placement, Review, Settings, Me, Auth & Onboarding
 │   │   └── sw.ts                # Workbox injectManifest SW (app shell, SWR API reads, mutation invalidation, push, sync)
 │   └── tests/                   # Node unit tests for offline queue & sync conflict strategies
 ├── DECISIONS.md                 # Architectural & UX decisions across Phases 2–5
+├── profile.md                   # Student profile and Semester 6 baseline notes
 ├── .env.example
 └── requirements.txt
 ```
@@ -148,6 +151,10 @@ cd web; npm run build; cd ..
 
 # Frontend offline queue & sync conflict unit tests
 node --test web/tests/offlineQueue.test.mjs
+
+# Clean local caches and build outputs (keeps .env, data/, and venvs)
+.\.venv\Scripts\python.exe scripts/clean.py
+cd web; npm run clean; cd ..
 ```
 
 ## Build & Production Deployment
