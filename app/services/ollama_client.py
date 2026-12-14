@@ -51,7 +51,7 @@ class OllamaClient:
         num_ctx: int = 4096,
         temperature: float = 0.2,
         top_p: float = 0.85,
-        num_predict: int = 420,
+        num_predict: int = 900,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model

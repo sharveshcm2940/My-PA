@@ -85,7 +85,7 @@ class Settings:
     ollama_num_ctx: int = 4096
     ollama_temperature: float = 0.2
     ollama_top_p: float = 0.85
-    ollama_num_predict: int = 420
+    ollama_num_predict: int = 900
     chat_rate_limit_max: int = 30
     chat_rate_limit_window_seconds: int = 60
 
@@ -162,7 +162,7 @@ def load_settings() -> Settings:
         ollama_num_ctx=_parse_int(os.getenv("OLLAMA_NUM_CTX"), 4096, 512, 32768),
         ollama_temperature=_parse_float(os.getenv("OLLAMA_TEMPERATURE"), 0.2, 0.0),
         ollama_top_p=_parse_float(os.getenv("OLLAMA_TOP_P"), 0.85, 0.05),
-        ollama_num_predict=_parse_int(os.getenv("OLLAMA_NUM_PREDICT"), 420, 64, 4096),
+        ollama_num_predict=_parse_int(os.getenv("OLLAMA_NUM_PREDICT"), 900, 64, 4096),
         chat_rate_limit_max=_parse_int(os.getenv("CHAT_RATE_LIMIT_MAX"), 30, 1, 1000),
         chat_rate_limit_window_seconds=_parse_int(os.getenv("CHAT_RATE_LIMIT_WINDOW_SECONDS"), 60, 1, 3600),
     )
