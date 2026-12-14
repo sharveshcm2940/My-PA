@@ -53,8 +53,8 @@ const ReviewPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
-const MeShellPage = lazy(() =>
-  import('./pages/PlaceholderPages').then((m) => ({ default: m.MeShellPage })),
+const MePage = lazy(() =>
+  import('./pages/MePage').then((m) => ({ default: m.MePage })),
 );
 const StyleGuidePage = lazy(() =>
   import('./pages/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })),
@@ -189,7 +189,7 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <AppShell>
-                      <MeShellPage />
+                      <MePage />
                     </AppShell>
                   </ProtectedRoute>
                 }

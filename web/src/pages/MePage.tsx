@@ -1,137 +1,11 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { SignOut } from '@phosphor-icons/react';
-import {
-  BookStackDoodle,
-  Button,
-  CoffeeCupDoodle,
-  HighlighterMark,
-  MarginNote,
-  NotebookDoodle,
-  PaperCard,
-  PencilDoodle,
-  StampBadge,
-} from '../components/ui';
+import { Button, PaperCard, StampBadge } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError } from '../lib/api';
 
-interface ShellPageProps {
-  title: string;
-  subtitle: string;
-  phaseNote: string;
-  doodle?: 'notebook' | 'pencil' | 'coffee' | 'books';
-}
-
-function PhasePlaceholder({ title, subtitle, phaseNote, doodle = 'notebook' }: ShellPageProps) {
-  const DoodleEl =
-    doodle === 'pencil'
-      ? PencilDoodle
-      : doodle === 'coffee'
-        ? CoffeeCupDoodle
-        : doodle === 'books'
-          ? BookStackDoodle
-          : NotebookDoodle;
-
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl">{title}</h1>
-          <p className="mt-1 text-[var(--color-ink-muted)]">{subtitle}</p>
-        </div>
-        <StampBadge variant="info">{phaseNote}</StampBadge>
-      </div>
-
-      <PaperCard className="flex flex-col items-start gap-4 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-4">
-          <DoodleEl className="h-20 w-20 shrink-0" />
-          <div>
-            <p className="font-heading text-lg font-bold">
-              Ready for <HighlighterMark>{title}</HighlighterMark>.
-            </p>
-            <p className="mt-1 max-w-xl text-sm text-[var(--color-ink-muted)]">
-              Phase 2 authentication and onboarding are active. Full screen widgets for this section arrive in {phaseNote}.
-            </p>
-            <MarginNote text="inspect tokens in style guide" arrowDirection="left" className="mt-2" />
-          </div>
-        </div>
-        <Link to="/styleguide" className="no-underline">
-          <Button variant="secondary" size="sm">
-            Open style guide
-          </Button>
-        </Link>
-      </PaperCard>
-    </div>
-  );
-}
-
-export const TodayShellPage = () => {
-  const { user } = useAuth();
-  return (
-    <PhasePlaceholder
-      title="Today"
-      subtitle={`Morning, ${user?.name || 'friend'}. Three things today.`}
-      phaseNote="Phase 3"
-      doodle="coffee"
-    />
-  );
-};
-
-export const TasksShellPage = () => (
-  <PhasePlaceholder
-    title="Tasks"
-    subtitle="Nothing planned. What's worrying you most? Add that first."
-    phaseNote="Phase 3"
-    doodle="pencil"
-  />
-);
-
-export const ChatShellPage = () => (
-  <PhasePlaceholder
-    title="Chat with Sensei"
-    subtitle="Direct mentor, teacher, and task commander."
-    phaseNote="Phase 3"
-    doodle="notebook"
-  />
-);
-
-export const StudyShellPage = () => (
-  <PhasePlaceholder
-    title="Study & Focus"
-    subtitle="Course topics, spaced revision queue, and paper Pomodoro timer."
-    phaseNote="Phase 4"
-    doodle="books"
-  />
-);
-
-export const MarksShellPage = () => (
-  <PhasePlaceholder
-    title="Marks & CGPA"
-    subtitle="Semester SGPAs, internal weightages, and end-semester target slider."
-    phaseNote="Phase 4"
-    doodle="notebook"
-  />
-);
-
-export const PlacementShellPage = () => (
-  <PhasePlaceholder
-    title="Placement"
-    subtitle="12-week roadmap checklist, daily practice set, mocks, and company kanban."
-    phaseNote="Phase 4"
-    doodle="pencil"
-  />
-);
-
-export const ReviewShellPage = () => (
-  <PhasePlaceholder
-    title="Weekly Review"
-    subtitle="Printable report card in plain sentences."
-    phaseNote="Phase 4"
-    doodle="coffee"
-  />
-);
-
-export function MeShellPage() {
+export function MePage() {
   const { user, logout, logoutAllDevices } = useAuth();
   const { pushToast } = useToast();
   const navigate = useNavigate();
@@ -238,5 +112,3 @@ export function MeShellPage() {
     </div>
   );
 }
-
-export const SettingsShellPage = () => <MeShellPage />;
