@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.db import init_db
 from app.exceptions import register_exception_handlers
-from app.routers import academics, auth, chat, memory, onboarding, placement, scheduler, settings as settings_router, tasks
+from app.routers import academics, auth, chat, memory, notifications, onboarding, placement, scheduler, tasks
 from app.routers import settings as settings_router
 from app.services.ollama_client import OllamaClient
 from app.services.scheduler_service import SchedulerRunner
@@ -68,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(memory.router)
     app.include_router(scheduler.router)
     app.include_router(settings_router.router)
+    app.include_router(notifications.router)
 
     frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
     if frontend_dir.exists():

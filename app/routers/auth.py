@@ -256,6 +256,21 @@ def get_me(user: sqlite3.Row = Depends(get_current_user)) -> UserRead:
     return auth_service.row_to_user(user)
 
 
+@router.get("/session")
+def get_session_state(
+    request: Request,
+    user: sqlite3.Row | None = Depends(get_optional_current_user),
+) -> dict[str, object]:
+    if user is not None:
+        return {
+            "authenticated": True,
+            "needs_refresh": False,
+            "user": auth_service.row_to_user(user).model_dump(),
+        }
+    has_refresh = bool(request.cookies.get(auth_service.REFRESH_COOKIE_NAME))
+    return {"authenticated": False, "needs_refresh": has_refresh, "user": None}
+
+
 @router.post("/forgot-password", response_model=AuthMessageResponse)
 def forgot_password(
     payload: ForgotPasswordRequest,

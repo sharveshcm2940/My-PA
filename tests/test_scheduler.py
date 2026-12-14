@@ -13,13 +13,10 @@ from app.db import db_session, init_db
 from app.schemas.scheduler import PlannedTaskItem
 from app.services.scheduler_service import (
     SchedulerRunner,
-    generate_daily_plan,
-    generate_evening_review,
     score_task_for_plan,
     select_tasks_within_budget,
     should_run_evening_review,
     should_run_morning_plan,
-    submit_evening_review,
 )
 
 
@@ -137,7 +134,7 @@ def test_select_tasks_within_budget() -> None:
     assert sum(t.estimated_minutes for t in selected) == 240
 
     # If budget is smaller than any task, keep top-1 so plan is never silently empty
-    tiny_budget = select_tasks_within_budget(items, budget_minutes=30)
+    select_tasks_within_budget(items, budget_minutes=30)
     # Task 4 fits (30m) in greedy pass, so let's test when ALL tasks exceed budget
     all_large = [items[0], items[2]]
     fallback = select_tasks_within_budget(all_large, budget_minutes=45)

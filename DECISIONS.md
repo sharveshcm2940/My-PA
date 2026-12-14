@@ -69,3 +69,25 @@
 
 18. **Settings, Data Export & Confirmed Account Deletion:**
     - Added `user_settings` (`theme`, notifications, quiet hours `HH:MM`) and `/settings` (`GET`, `PATCH`, `GET /settings/export`, `DELETE /settings/account`) behind CSRF + cookie authentication. Export excludes all credential hashes and token hashes; account deletion validates matching confirmation email + current password before deleting the user record and clearing auth cookies.
+
+
+# Architecture & Product Decisions (Phase 5)
+
+19. **Workbox `injectManifest` Service Worker & Mutation Cache Invalidation (`web/src/sw.ts`):**
+    - Uses `vite-plugin-pwa` (`strategies: 'injectManifest'`) so app shell assets precache deterministically alongside `/offline.html`, safe `GET /api/*` reads use `StaleWhileRevalidate` (excluding `/api/auth/*` and `/api/settings/export`), and online `POST`/`PUT`/`PATCH`/`DELETE` `/api/*` requests run `NetworkOnly` with a `fetchDidSucceed` plugin that clears `sensei-api-reads` so immediate UI reloads after mutations never read stale cached GET snapshots.
+    - Navigation failures fall back to cached `/index.html`, then cached `/offline.html`.
+
+20. **IndexedDB Offline Mutation Queue & Conflict Handling (`web/src/lib/offlineQueue.ts` + `web/src/lib/api.ts`):**
+    - When offline (`navigator.onLine === false` or network failure `status === 0`), non-GET mutations in `createTask`, `updateTask`, `submitEveningReview`, `submitTeach`, and `reviewWeakPoint` queue into IndexedDB (`sensei-offline-v1`, with `localStorage` fallback), merge optimistically into `TasksPage`, and replay via Workbox Background Sync (`sensei-offline-sync`) plus `online` / manual `Sync now` triggers.
+    - Conflict handling: duplicate offline `create_task` titles skip safely, server-completed `update_task` targets preserve server completion without silently reopening, and HTTP `404` / `410` deleted targets drop cleanly with conflict notes surfaced in `PwaBanners`.
+
+21. **Non-401 Public Session Probe (`GET /auth/session`):**
+    - Public routes (`/login`, `/signup`, `/landing`) probe `GET /auth/session`, which returns HTTP `200` (`{authenticated, needs_refresh, user}`) instead of triggering spurious `401` browser console errors on unauthenticated visits, keeping Best Practices at `100` in Lighthouse.
+
+22. **Web Push & Quiet Hours (`pywebpush` + `scripts/generate_vapid_keys.py`):**
+    - VAPID ECDSA P-256 keys are generated offline via `scripts/generate_vapid_keys.py --write-env` and stored in `.env` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`).
+    - `SchedulerRunner.run_tick()` dispatches opt-in notifications (`morning_plan`, `task_due_1h`, `evening_checkin`, `exam_3d`) via `/notifications/*`, honoring IST `quiet_hours_start` / `quiet_hours_end` (including midnight wrap-around) and deduplicating daily triggers via `notification_deliveries`.
+
+23. **PWA Branding Icons & Code-Split Performance (`scripts/generate_pwa_icons.py` + `web/src/App.tsx`):**
+    - Highlighter-yellow (`#FFD23F`) square icons with hand-drawn ink `"S"` (`#1E2A44`) generated deterministically as `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, and `favicon.svg`.
+    - Route-level `React.lazy` splits heavy pages (`TasksPage`, `StudyPage`, `MarksPage`, `PlacementPage`, `ReviewPage`, `SettingsPage`, `ChatPage`, `OnboardingPage`, `LandingPage`, `OfflinePage`) to achieve 92–100 Lighthouse Performance alongside 100 Accessibility and 100 Best Practices.

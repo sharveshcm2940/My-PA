@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowClockwise,
   CalendarBlank,
@@ -24,6 +25,7 @@ import {
 import { EveningCheckinModal } from '../components/EveningCheckinModal';
 import { useToast } from '../context/ToastContext';
 import { ApiError } from '../lib/api';
+import { getQueuedMutations } from '../lib/offlineQueue';
 import {
   addDaysIso,
   createTask,
@@ -207,6 +209,7 @@ function TaskSlipCard({
 
 export function TasksPage() {
   const { pushToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const todayIso = getTodayIstIso();
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDaysIso(todayIso, i)), [todayIso]);
 
@@ -224,7 +227,14 @@ export function TasksPage() {
   const [checkinOpen, setCheckinOpen] = useState(false);
 
   // Add task form
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(() => searchParams.get('add') === '1');
+
+  useEffect(() => {
+    if (searchParams.get('add') === '1') {
+      setShowAddForm(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const [title, setTitle] = useState('');
   const [minutes, setMinutes] = useState('');
   const [category, setCategory] = useState('general');
@@ -235,6 +245,57 @@ export function TasksPage() {
   const [addError, setAddError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const mergeQueuedTasks = useCallback(async (baseRows: TaskItem[]): Promise<TaskItem[]> => {
+    try {
+      const queued = await getQueuedMutations();
+      if (!queued.length) return baseRows;
+      let merged = [...baseRows];
+      for (const item of queued) {
+        if (item.kind === 'create_task') {
+          const title = String(item.body.title ?? item.label ?? '').trim();
+          if (!title || merged.some((t) => t.title.trim().toLowerCase() === title.toLowerCase())) {
+            continue;
+          }
+          const iso = new Date(item.createdAt).toISOString();
+          merged.unshift({
+            id: -item.createdAt,
+            title,
+            course_category: String(item.body.course_category ?? 'general'),
+            due_date: (item.body.due_date as string | null) ?? null,
+            priority: (item.body.priority as TaskPriority) ?? 'medium',
+            estimated_minutes: Number(item.body.estimated_minutes ?? 30),
+            marks_weightage: (item.body.marks_weightage as number | null) ?? null,
+            status: 'pending',
+            recurrence: (item.body.recurrence as TaskRecurrence) ?? 'none',
+            slip_count: 0,
+            last_slipped_at: null,
+            notes: String(item.body.notes ?? ''),
+            created_at: iso,
+            updated_at: iso,
+            completed_at: null,
+          });
+        } else if (item.kind === 'update_task') {
+          const match = item.path.match(/\/tasks\/(\d+)/);
+          const taskId = match ? Number(match[1]) : null;
+          if (taskId) {
+            merged = merged.map((t) =>
+              t.id === taskId
+                ? {
+                    ...t,
+                    status: (item.body.status as TaskStatus | undefined) ?? t.status,
+                    due_date: item.body.due_date !== undefined ? (item.body.due_date as string | null) : t.due_date,
+                  }
+                : t,
+            );
+          }
+        }
+      }
+      return merged;
+    } catch {
+      return baseRows;
+    }
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -244,14 +305,16 @@ export function TasksPage() {
         listTasks(),
         listCourses().catch(() => []),
       ]);
-      setTasks(taskRows);
+      const merged = await mergeQueuedTasks(taskRows);
+      setTasks(merged);
       setCourses(courseRows);
       localStorage.setItem(TASKS_CACHE_KEY, JSON.stringify(taskRows));
     } catch (err) {
       const raw = localStorage.getItem(TASKS_CACHE_KEY);
       if (raw && (!navigator.onLine || (err instanceof ApiError && err.status === 0))) {
         try {
-          setTasks(JSON.parse(raw) as TaskItem[]);
+          const merged = await mergeQueuedTasks(JSON.parse(raw) as TaskItem[]);
+          setTasks(merged);
           setOfflineCached(true);
         } catch {
           setError("You're offline and no saved tasks exist yet.");
@@ -262,7 +325,7 @@ export function TasksPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mergeQueuedTasks]);
 
   useEffect(() => {
     loadData();
@@ -337,7 +400,7 @@ export function TasksPage() {
     const nextStatus: TaskStatus = checked ? 'completed' : 'pending';
     setBusyIds((prev) => [...prev, task.id]);
     try {
-      const updated = await updateTask(task.id, { status: nextStatus });
+      const updated = await updateTask(task.id, { status: nextStatus }, task.updated_at);
       notifyTasksChanged();
       if (checked && updated.spawned_next_task_id) {
         pushToast(`Completed "${task.title}" and scheduled next ${task.recurrence} task.`, 'success');
@@ -355,7 +418,7 @@ export function TasksPage() {
   const handleUpdateStatus = async (task: TaskItem, nextStatus: TaskStatus) => {
     setBusyIds((prev) => [...prev, task.id]);
     try {
-      await updateTask(task.id, { status: nextStatus });
+      await updateTask(task.id, { status: nextStatus }, task.updated_at);
       notifyTasksChanged();
       await loadData();
     } catch (err) {
@@ -368,7 +431,7 @@ export function TasksPage() {
   const handleReschedule = async (task: TaskItem, nextDate: string | null) => {
     setBusyIds((prev) => [...prev, task.id]);
     try {
-      await updateTask(task.id, { due_date: nextDate });
+      await updateTask(task.id, { due_date: nextDate }, task.updated_at);
       notifyTasksChanged();
       pushToast(
         nextDate ? `Rescheduled "${task.title}" to ${formatShortNotebookDate(nextDate)}.` : `Moved "${task.title}" to backlog.`,

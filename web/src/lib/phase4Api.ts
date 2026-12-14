@@ -1,4 +1,5 @@
-import { apiFetch } from './api';
+import { apiFetch, ApiError } from './api';
+import { enqueueOfflineMutation } from './offlineQueue';
 import type { ThemeMode } from '../context/ThemeContext';
 
 // --- Academics & Study ---
@@ -446,20 +447,82 @@ export const academicsApi = {
     apiFetch<EndSemTargetsResponse>('/academics/cgpa/endsem-targets', { method: 'POST', body: JSON.stringify(payload) }),
   startTeach: (topicId: number) =>
     apiFetch<TeachingSessionRead>('/academics/teach/start', { method: 'POST', body: JSON.stringify({ topic_id: topicId }) }),
-  submitTeach: (sessionId: number, answers: string[]) =>
-    apiFetch<TeachSubmitResponse>(`/academics/teach/sessions/${sessionId}/submit`, {
-      method: 'POST',
-      body: JSON.stringify({ answers }),
-    }),
+  submitTeach: async (sessionId: number, answers: string[]): Promise<TeachSubmitResponse> => {
+    try {
+      return await apiFetch<TeachSubmitResponse>(`/academics/teach/sessions/${sessionId}/submit`, {
+        method: 'POST',
+        body: JSON.stringify({ answers }),
+      });
+    } catch (err) {
+      const offline = (typeof navigator !== 'undefined' && !navigator.onLine) || (err instanceof ApiError && err.status === 0);
+      if (!offline) throw err;
+      await enqueueOfflineMutation({
+        kind: 'submit_quiz',
+        path: `/academics/teach/sessions/${sessionId}/submit`,
+        method: 'POST',
+        body: { answers },
+        label: `Quiz session #${sessionId}`,
+      });
+      return {
+        session_id: sessionId,
+        topic_id: 0,
+        topic_name: 'Queued offline',
+        score: 0,
+        total_questions: answers.length,
+        new_mastery_level: 0,
+        evaluations: answers.map((ans, idx) => ({
+          question: `Question ${idx + 1}`,
+          student_answer: ans,
+          expected_answer: 'Will be graded when back online.',
+          is_correct: false,
+          feedback: 'Saved to offline queue; syncs automatically on reconnect.',
+        })),
+        scheduled_weak_points: [],
+      };
+    }
+  },
   getDueReviews: (topicId?: number) =>
     apiFetch<WeakPointItem[]>(`/academics/teach/due-reviews${topicId ? `?topic_id=${topicId}` : ''}`),
   getAllWeakPoints: (courseId?: number) =>
     apiFetch<WeakPointItem[]>(`/academics/weak-points${courseId ? `?course_id=${courseId}` : ''}`),
-  reviewWeakPoint: (weakPointId: number, recalledCorrectly: boolean, studentAnswer = '') =>
-    apiFetch<WeakPointItem>(`/academics/teach/weak-points/${weakPointId}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ recalled_correctly: recalledCorrectly, student_answer: studentAnswer }),
-    }),
+  reviewWeakPoint: async (
+    weakPointId: number,
+    recalledCorrectly: boolean,
+    studentAnswer = '',
+  ): Promise<WeakPointItem> => {
+    try {
+      return await apiFetch<WeakPointItem>(`/academics/teach/weak-points/${weakPointId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ recalled_correctly: recalledCorrectly, student_answer: studentAnswer }),
+      });
+    } catch (err) {
+      const offline = (typeof navigator !== 'undefined' && !navigator.onLine) || (err instanceof ApiError && err.status === 0);
+      if (!offline) throw err;
+      await enqueueOfflineMutation({
+        kind: 'submit_quiz',
+        path: `/academics/teach/weak-points/${weakPointId}/review`,
+        method: 'POST',
+        body: { recalled_correctly: recalledCorrectly, student_answer: studentAnswer },
+        label: `Spaced review #${weakPointId}`,
+      });
+      return {
+        id: weakPointId,
+        topic_id: null,
+        placement_category: null,
+        source_kind: 'course_topic',
+        topic_name: 'Queued offline',
+        question: 'Saved offline',
+        student_answer: studentAnswer,
+        expected_answer: '',
+        gap_explanation: '',
+        interval_step: recalledCorrectly ? 1 : 0,
+        interval_days: recalledCorrectly ? 3 : 1,
+        next_review_date: new Date().toISOString().slice(0, 10),
+        review_count: 1,
+        status: 'active',
+      };
+    }
+  },
   buildStudyPlan: (courseId: number, examDate?: string) =>
     apiFetch<BackwardStudyPlanRead>(`/academics/courses/${courseId}/study-plan`, {
       method: 'POST',

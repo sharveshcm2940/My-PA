@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
@@ -28,12 +30,13 @@ def test_tasks_crud_and_recurrence_spawning(client: TestClient) -> None:
     assert missing_est.json()["error"]["code"] == "missing_time_estimate"
     assert "how many minutes" in missing_est.json()["error"]["message"].lower()
 
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     created = client.post(
         "/tasks",
         json={
             "title": "Solve 2 array problems without AI",
             "course_category": "placement",
-            "due_date": "2026-12-13",
+            "due_date": today_ist.isoformat(),
             "priority": "high",
             "estimated_minutes": 45,
             "recurrence": "daily",
@@ -49,7 +52,7 @@ def test_tasks_crud_and_recurrence_spawning(client: TestClient) -> None:
 
     next_task = client.get(f"/tasks/{next_id}").json()
     assert next_task["status"] == "pending"
-    assert next_task["due_date"] == "2026-12-14"
+    assert next_task["due_date"] == (today_ist + timedelta(days=1)).isoformat()
 
     del_resp = client.delete(f"/tasks/{next_id}")
     assert del_resp.status_code == 204

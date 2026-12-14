@@ -1,27 +1,64 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
+import { PwaBanners } from './components/PwaBanners';
 import { SkeletonCard } from './components/ui';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { PwaProvider } from './context/PwaContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { LandingPage } from './pages/auth/LandingPage';
 import { LoginPage } from './pages/auth/LoginPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { SignupPage } from './pages/auth/SignupPage';
-import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
-import { ChatPage } from './pages/ChatPage';
-import { MarksPage } from './pages/MarksPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { PlacementPage } from './pages/PlacementPage';
-import { MeShellPage } from './pages/PlaceholderPages';
-import { ReviewPage } from './pages/ReviewPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { StudyPage } from './pages/StudyPage';
-import { StyleGuidePage } from './pages/StyleGuidePage';
-import { TasksPage } from './pages/TasksPage';
 import { TodayPage } from './pages/TodayPage';
+
+const LandingPage = lazy(() =>
+  import('./pages/auth/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
+const OfflinePage = lazy(() =>
+  import('./pages/OfflinePage').then((m) => ({ default: m.OfflinePage })),
+);
+const TasksPage = lazy(() =>
+  import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })),
+);
+
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import('./pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
+const SignupPage = lazy(() =>
+  import('./pages/auth/SignupPage').then((m) => ({ default: m.SignupPage })),
+);
+const VerifyEmailPage = lazy(() =>
+  import('./pages/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
+);
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })),
+);
+const ChatPage = lazy(() =>
+  import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })),
+);
+const StudyPage = lazy(() =>
+  import('./pages/StudyPage').then((m) => ({ default: m.StudyPage })),
+);
+const MarksPage = lazy(() =>
+  import('./pages/MarksPage').then((m) => ({ default: m.MarksPage })),
+);
+const PlacementPage = lazy(() =>
+  import('./pages/PlacementPage').then((m) => ({ default: m.PlacementPage })),
+);
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const MeShellPage = lazy(() =>
+  import('./pages/PlaceholderPages').then((m) => ({ default: m.MeShellPage })),
+);
+const StyleGuidePage = lazy(() =>
+  import('./pages/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage })),
+);
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -59,9 +96,18 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <Routes>
+        <PwaProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <PwaBanners />
+              <Suspense
+                fallback={
+                  <div className="mx-auto max-w-[1120px] p-6">
+                    <SkeletonCard rows={4} />
+                  </div>
+                }
+              >
+                <Routes>
               <Route
                 path="/"
                 element={
@@ -196,10 +242,13 @@ export function App() {
                   </AppShell>
                 }
               />
+              <Route path="/offline" element={<OfflinePage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </BrowserRouter>
-        </AuthProvider>
+              </Suspense>
+            </BrowserRouter>
+          </AuthProvider>
+        </PwaProvider>
       </ToastProvider>
     </ThemeProvider>
   );

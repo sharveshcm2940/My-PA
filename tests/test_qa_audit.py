@@ -2,28 +2,21 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.db import db_session, init_db
+from app.db import init_db
 from app.exceptions import OllamaUnavailableError
 from app.routers import chat as chat_router
-from app.schemas.academics import GradingBand
 from app.services.academics_service import (
-    compute_cgpa_summary,
-    compute_weighted_sgpa,
     percentage_to_grade_point,
 )
-from app.services.chat_service import build_student_context
-from app.services.scheduler_service import SchedulerRunner, generate_daily_plan
-
+from app.services.scheduler_service import SchedulerRunner
 
 # =============================================================================
 # PART A.1: CGPA / SGPA Hand-Verified Math & Edge Cases
@@ -439,10 +432,10 @@ def test_qa_part_b_10_day_realistic_simulation(client: TestClient) -> None:
     c = client.post("/academics/courses", json={"code": "IT22601", "name": "Machine Learning", "credits": 3.0, "semester": 6}).json()
     client.post("/academics/assessments", json={"course_id": c["id"], "title": "Midterm", "kind": "exam", "exam_date": "2026-12-20", "max_marks": 50.0, "weightage": 30.0})
 
-    slipper = client.post(
+    client.post(
         "/tasks",
         json={"title": "Write binary search without AI", "course_category": "placement", "due_date": "2026-12-13", "priority": "high", "estimated_minutes": 45},
-    ).json()
+    )
     exam_task = client.post(
         "/tasks",
         json={"title": "ML Backprop derivations", "course_category": "IT22601", "due_date": "2026-12-18", "priority": "urgent", "estimated_minutes": 60},

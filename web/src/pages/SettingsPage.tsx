@@ -20,6 +20,7 @@ import {
   StampBadge,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { usePwa } from '../context/PwaContext';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch, ApiError } from '../lib/api';
@@ -27,6 +28,7 @@ import { reviewAndSettingsApi, type SettingsBundleRead } from '../lib/phase4Api'
 
 export function SettingsPage() {
   const { logout, logoutAllDevices, refreshUser } = useAuth();
+  const { pushSupported, pushSubscribed, vapidEnabled, pushBusy, subscribePush, unsubscribePush } = usePwa();
   const { mode, setMode } = useTheme();
   const { pushToast } = useToast();
   const navigate = useNavigate();
@@ -306,6 +308,32 @@ export function SettingsPage() {
           <div className="grid max-w-sm grid-cols-2 gap-3 pt-1">
             <InputField label="Quiet hours start" type="time" value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
             <InputField label="Quiet hours end" type="time" value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 text-sm">
+            <div>
+              <p className="font-semibold text-[var(--color-ink)]">Browser Push Notifications</p>
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                {!pushSupported
+                  ? 'Push API is not supported in this browser.'
+                  : pushSubscribed
+                    ? 'This device is subscribed to opt-in study reminders.'
+                    : vapidEnabled
+                      ? 'Opt in to receive morning plan, 1h due, evening check-in, and 3-day exam alerts.'
+                      : 'VAPID keys not configured on server.'}
+              </p>
+            </div>
+            {pushSupported && (
+              pushSubscribed ? (
+                <Button variant="danger" size="sm" onClick={unsubscribePush} disabled={pushBusy}>
+                  {pushBusy ? 'Updating...' : 'Unsubscribe device'}
+                </Button>
+              ) : (
+                <Button variant="secondary" size="sm" onClick={subscribePush} disabled={pushBusy || !vapidEnabled}>
+                  {pushBusy ? 'Subscribing...' : 'Enable push on this device'}
+                </Button>
+              )
+            )}
           </div>
 
           <div className="flex justify-end border-t border-[var(--color-border-hairline)] pt-3">

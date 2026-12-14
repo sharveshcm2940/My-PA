@@ -1173,6 +1173,12 @@ class SchedulerRunner:
                 generate_evening_review(conn, review_date=current.date())
                 fired["evening_review"] = True
 
+            from app.services import notification_service
+
+            notification_service.dispatch_due_notifications(
+                conn, now_local=current, settings=self.settings
+            )
+
         return fired
 
     async def _loop(self) -> None:

@@ -51,6 +51,15 @@ export async function apiFetch<T>(
   { skipRefresh = false }: { skipRefresh?: boolean } = {},
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
+  if (
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    method !== 'OPTIONS' &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine === false
+  ) {
+    throw new ApiError("You're offline. Your tasks are saved here and will sync.", 0, 'network_error');
+  }
   const headers = new Headers(options.headers || {});
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

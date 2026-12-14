@@ -47,8 +47,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = useCallback(async () => {
     try {
       await ensureCsrfToken();
-      const me = await apiFetch<User>('/auth/me');
-      setUser(me);
+      const session = await apiFetch<{
+        authenticated: boolean;
+        needs_refresh: boolean;
+        user: User | null;
+      }>('/auth/session', {}, { skipRefresh: true });
+      if (session.authenticated && session.user) {
+        setUser(session.user);
+      } else if (session.needs_refresh) {
+        const refreshed = await apiFetch<AuthResponse>('/auth/refresh', { method: 'POST' }, { skipRefresh: true });
+        if (refreshed.csrf_token) setStoredCsrf(refreshed.csrf_token);
+        setUser(refreshed.user);
+      } else {
+        setUser(null);
+      }
     } catch {
       setUser(null);
     } finally {

@@ -6,8 +6,8 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -20,7 +20,7 @@ LOCAL_EMBED_DIM = 256
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def local_hash_embedding(text: str, dim: int = LOCAL_EMBED_DIM) -> list[float]:

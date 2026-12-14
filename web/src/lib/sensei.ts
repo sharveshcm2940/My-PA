@@ -1,4 +1,5 @@
 import { apiFetch, ApiError, ensureCsrfToken, setStoredCsrf } from './api';
+import { enqueueOfflineMutation } from './offlineQueue';
 
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'missed' | 'cancelled';
@@ -214,7 +215,12 @@ export function listTasks(params?: { status?: string; course_category?: string }
   return apiFetch<TaskItem[]>(`/tasks${qs ? `?${qs}` : ''}`);
 }
 
-export function createTask(payload: {
+function isOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  return err instanceof ApiError && err.status === 0;
+}
+
+export async function createTask(payload: {
   title: string;
   course_category: string;
   due_date: string | null;
@@ -223,14 +229,50 @@ export function createTask(payload: {
   marks_weightage?: number | null;
   recurrence: TaskRecurrence;
   notes?: string;
-}) {
-  return apiFetch<TaskItem>('/tasks', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+}): Promise<TaskItem> {
+  try {
+    return await apiFetch<TaskItem>('/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    await enqueueOfflineMutation({
+      kind: 'create_task',
+      path: '/tasks',
+      method: 'POST',
+      body: payload as unknown as Record<string, unknown>,
+      label: payload.title,
+    });
+    const now = new Date().toISOString();
+    const optimistic: TaskItem = {
+      id: -Date.now(),
+      title: payload.title,
+      course_category: payload.course_category,
+      due_date: payload.due_date,
+      priority: payload.priority,
+      estimated_minutes: payload.estimated_minutes,
+      marks_weightage: payload.marks_weightage ?? null,
+      status: 'pending',
+      recurrence: payload.recurrence,
+      notes: payload.notes || '',
+      slip_count: 0,
+      last_slipped_at: null,
+      completed_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    try {
+      const prev = JSON.parse(localStorage.getItem('sensei_tasks_cache_v1') || '[]') as TaskItem[];
+      localStorage.setItem('sensei_tasks_cache_v1', JSON.stringify([optimistic, ...prev]));
+    } catch {
+      // ignore storage errors
+    }
+    return optimistic;
+  }
 }
 
-export function updateTask(
+export async function updateTask(
   taskId: number,
   payload: Partial<{
     title: string;
@@ -243,11 +285,55 @@ export function updateTask(
     recurrence: TaskRecurrence;
     notes: string;
   }>,
-) {
-  return apiFetch<TaskItem>(`/tasks/${taskId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
+  baseUpdatedAt?: string | null,
+): Promise<TaskItem> {
+  try {
+    return await apiFetch<TaskItem>(`/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (!isOfflineError(err) || taskId < 0) throw err;
+    await enqueueOfflineMutation({
+      kind: 'update_task',
+      path: `/tasks/${taskId}`,
+      method: 'PATCH',
+      body: payload as Record<string, unknown>,
+      taskId,
+      baseUpdatedAt: baseUpdatedAt ?? null,
+      label: payload.title || `Task #${taskId}`,
+    });
+    const now = new Date().toISOString();
+    let cachedTitle = payload.title || `Task #${taskId}`;
+    try {
+      const prev = JSON.parse(localStorage.getItem('sensei_tasks_cache_v1') || '[]') as TaskItem[];
+      const next = prev.map((t) => {
+        if (t.id !== taskId) return t;
+        cachedTitle = t.title;
+        return { ...t, ...payload, updated_at: now };
+      });
+      localStorage.setItem('sensei_tasks_cache_v1', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    return {
+      id: taskId,
+      title: cachedTitle,
+      course_category: payload.course_category || 'general',
+      due_date: payload.due_date ?? null,
+      priority: payload.priority || 'medium',
+      estimated_minutes: payload.estimated_minutes || 30,
+      marks_weightage: payload.marks_weightage ?? null,
+      status: payload.status || 'pending',
+      recurrence: payload.recurrence || 'none',
+      notes: payload.notes || '',
+      slip_count: 0,
+      last_slipped_at: null,
+      completed_at: payload.status === 'completed' ? now : null,
+      created_at: now,
+      updated_at: now,
+    };
+  }
 }
 
 export function deleteTask(taskId: number) {
@@ -282,7 +368,7 @@ export function listPendingReviews() {
   return apiFetch<DailyReviewRead[]>('/scheduler/reviews/pending');
 }
 
-export function submitEveningReview(
+export async function submitEveningReview(
   reviewDate: string,
   payload: {
     reflection: string;
@@ -290,11 +376,36 @@ export function submitEveningReview(
     reschedule_incomplete_to?: string | null;
     auto_move_to_tomorrow: boolean;
   },
-) {
-  return apiFetch<DailyReviewRead>(`/scheduler/reviews/${reviewDate}/submit`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+): Promise<DailyReviewRead> {
+  try {
+    return await apiFetch<DailyReviewRead>(`/scheduler/reviews/${reviewDate}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (!isOfflineError(err)) throw err;
+    await enqueueOfflineMutation({
+      kind: 'submit_checkin',
+      path: `/scheduler/reviews/${reviewDate}/submit`,
+      method: 'POST',
+      body: payload as unknown as Record<string, unknown>,
+      label: `Evening check-in (${reviewDate})`,
+    });
+    const now = new Date().toISOString();
+    return {
+      review_date: reviewDate,
+      completed_count: payload.completed_task_ids.length,
+      incomplete_count: 0,
+      prompt_text: 'Queued offline. Your check-in will sync when connection returns.',
+      follow_up_question: null,
+      repeated_slip_tasks: [],
+      incomplete_tasks: [],
+      user_reflection: payload.reflection,
+      status: 'reviewed',
+      created_at: now,
+      reviewed_at: now,
+    };
+  }
 }
 
 export function getChatStatus() {

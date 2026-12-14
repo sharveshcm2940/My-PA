@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#F4EFE6" />
+    <title>Offline — Sensei Campus Notebook</title>
+    <style>
+      :root {
+        --paper: #F4EFE6;
+        --card: #FBF8F3;
+        --ink: #1E2A44;
+        --muted: #4D5972;
+        --highlighter: #FFD23F;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #1A1B22;
+          --card: #22242E;
+          --ink: #ECE7DC;
+          --muted: #B6B0A4;
+          --highlighter: #E3B82C;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        background-color: var(--paper);
+        background-image: radial-gradient(rgba(30, 42, 68, 0.08) 1px, transparent 1px);
+        background-size: 20px 20px;
+        color: var(--ink);
+        font-family: system-ui, -apple-system, sans-serif;
+        line-height: 1.6;
+      }
+      .card {
+        max-width: 480px;
+        width: 100%;
+        background: var(--card);
+        border: 1.5px solid var(--ink);
+        border-radius: 6px;
+        box-shadow: 4px 4px 0 rgba(30, 42, 68, 0.14);
+        padding: 2rem;
+      }
+      h1 {
+        margin: 0.75rem 0 0.5rem;
+        font-size: 1.6rem;
+        line-height: 1.25;
+      }
+      p { margin: 0 0 1.25rem; color: var(--muted); }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+      a, button {
+        display: inline-block;
+        padding: 0.55rem 1rem;
+        border-radius: 6px;
+        border: 1.5px solid var(--ink);
+        font-weight: 600;
+        font-size: 0.95rem;
+        cursor: pointer;
+        text-decoration: none;
+        color: #1E2A44;
+        background: var(--highlighter);
+      }
+      .secondary {
+        background: var(--paper);
+        color: var(--ink);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <svg width="72" height="72" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+        <rect x="20" y="14" width="76" height="92" rx="6" fill="var(--card)" stroke="var(--ink)" stroke-width="2.5" />
+        <rect x="16" y="26" width="10" height="8" rx="2" fill="var(--highlighter)" stroke="var(--ink)" stroke-width="2" />
+        <rect x="16" y="54" width="10" height="8" rx="2" fill="var(--highlighter)" stroke="var(--ink)" stroke-width="2" />
+        <rect x="16" y="82" width="10" height="8" rx="2" fill="var(--highlighter)" stroke="var(--ink)" stroke-width="2" />
+        <line x1="36" y1="36" x2="82" y2="36" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" />
+        <line x1="36" y1="54" x2="76" y2="54" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" />
+        <path d="M38 76 L46 84 L62 68" stroke="#2F9E6E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <h1>You're offline. Your tasks are saved here and will sync.</h1>
+      <p>
+        Open Today or Tasks to keep working from your cached notebook. New tasks, check-ins, and quiz answers queue locally until you reconnect.
+      </p>
+      <div class="actions">
+        <a href="/today">Open Today</a>
+        <button type="button" class="secondary" onclick="window.location.reload()">Try again</button>
+      </div>
+    </main>
+  </body>
+</html>
