@@ -187,6 +187,7 @@ def _build_context_sections(
         "Pass requires >= 50/100 overall AND >= 45% raw in FAT/SA. Actual O-C cutoffs depend on relative grading."
     )
 
+    syllabus_detail_lines: list[str] = []
     if courses:
         acad_lines.append(f"Courses ({len(courses)} total):")
         for c in courses:
@@ -194,6 +195,21 @@ def _build_context_sections(
             acad_lines.append(
                 f"- {c.code} | {_sanitize_data_text(c.name, max_len=90)} | credits={c.credits} | sem={c.semester}{est_part}"
             )
+            topic_rows = conn.execute(
+                "SELECT name, mastery_level, notes FROM course_topics WHERE course_id = ? ORDER BY order_index ASC, id ASC",
+                (c.id,),
+            ).fetchall()
+            if topic_rows:
+                unit_names = ", ".join(_sanitize_data_text(tr["name"], max_len=70) for tr in topic_rows)
+                acad_lines.append(f"  Units: {unit_names}")
+                for tr in topic_rows:
+                    if tr["notes"]:
+                        syllabus_detail_lines.append(
+                            f"- {c.code} | {_sanitize_data_text(tr['name'], max_len=70)}: "
+                            f"{_sanitize_data_text(tr['notes'], max_len=480)}"
+                        )
+            else:
+                acad_lines.append("  Units: Syllabus/lab record not uploaded yet (say 'I don't have that' if asked).")
     else:
         acad_lines.append("Courses: None recorded")
 
@@ -236,6 +252,10 @@ def _build_context_sections(
                 f"- #{w['id']} [{w['topic_name']}, {w['interval_days']}d] {_sanitize_data_text(w['question'], max_len=110)}"
             )
     sections.append(("ACADEMICS", 1, "[ACADEMICS]\n" + "\n".join(acad_lines)))
+    if syllabus_detail_lines:
+        sections.append(
+            ("SYLLABUS_DETAILS", 3, "[SYLLABUS PORTIONS & ACTIVITIES]\n" + "\n".join(syllabus_detail_lines))
+        )
 
     # 2. Tasks (active + recently completed)
     active_tasks = conn.execute(

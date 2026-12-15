@@ -504,6 +504,15 @@ export function StudyPage() {
                   </Button>
                 </form>
 
+                {selectedTopic?.notes && (
+                  <div className="mt-4 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 text-sm text-[var(--color-ink)]">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Syllabus portions · {selectedTopic.name}
+                    </span>
+                    <p className="mt-1 leading-relaxed text-[var(--color-ink-muted)]">{selectedTopic.notes}</p>
+                  </div>
+                )}
+
                 {/* Active Topic Teach + Quiz Box */}
                 {teachLoading ? (
                   <div className="mt-5">

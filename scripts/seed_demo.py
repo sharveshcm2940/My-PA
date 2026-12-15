@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 
 from app.config import get_settings
 from app.db import db_session, init_db
+from app.schemas.academics import CourseTopicCreate
 from app.schemas.auth import (
     OnboardingCourseInput,
     OnboardingStep1,
@@ -24,6 +25,119 @@ from app.services.mailer_service import MailerService
 
 DEMO_EMAIL = "sharveshcm29@gmail.com"
 DEMO_PASSWORD = "Sharvesh@2007"
+
+SEM6_SYLLABUS: dict[str, list[tuple[str, int, str]]] = {
+    "IT22609": [
+        (
+            "Unit 1: Introduction to Security and Cryptography",
+            90,
+            ("Overview of Security Parameters: Confidentiality, integrity and availability; Security violation and threats; "
+            "Security policy and procedure; Assumptions and Trust; Security Assurance, Implementation and Operational Issues; "
+            "Security Life Cycle. Foundations of Cryptography - Classical Encryption Techniques - Substitution Ciphers - "
+            "Transposition ciphers - Cryptanalysis. Suggested Activity: Implement Substitution & Transposition techniques: "
+            "a) Caesar Cipher b) Playfair Cipher c) Hill Cipher d) Vigenere Cipher e) Rail fence - row & Column Transformation."),
+        ),
+        (
+            "Unit 2: Symmetric and Asymmetric Techniques",
+            90,
+            ("Block Ciphers and DES, AES, Introduction to Number Theory - The Euclidean Algorithm - Greatest Common Divisor, "
+            "Modular Arithmetic - Euclidean Algorithm Revisited - The Extended Euclidean Algorithm, Public Key Cryptography and RSA, "
+            "Other Public Key Cryptosystems - Diffie-Hellman Key Exchange - Elgamal Cryptographic Systems - Elliptic Curve Cryptography. "
+            "Suggested Activity: Implement a) DES b) RSA Algorithm c) Diffie-Hellman."),
+        ),
+        (
+            "Unit 3: Digital Signature and Key Management",
+            90,
+            ("Digital Signatures, Key Management - Session and Interchange Keys - Key Exchange - Symmetric Cryptographic Key Exchange - "
+            "Kerberos - Public Key Cryptographic Key Exchange and Authentication - Key Generation - Storing and Revoking Key. "
+            "Suggested Activity: Implementation of Encryption and Decryption using Kleopatra (Kelopatra) tool; "
+            "Implementation of Authentication and Digital Signature using Kleopatra tool."),
+        ),
+        (
+            "Unit 4: Security Technology",
+            90,
+            ("Introduction - Access control - firewall, firewall using IP tables, protecting remote connections - Intrusion Detection "
+            "and Prevention system - Honey pots, Honey Nets and Padded cell systems, scanning and analysis tools, Digital forensics. "
+            "Suggested Activity: Implement IDS using Snort tool."),
+        ),
+        (
+            "Unit 5: Block Chain and Beyond",
+            90,
+            ("Hashing - SHA - MD5 - Block chain: Basics - Contents of a Block - Hashchain to Blockchain - Digital Money to Distributed Ledgers, "
+            "Design Primitives: Protocols, Security, Consensus, Permissions, Privacy - Basic consensus mechanisms Requirements for consensus "
+            "protocols, Proof of Work (PoW) - Crypto Currency. Suggested Activity: Implement SHA, MD5, Secure File Management."),
+        ),
+    ],
+    "IT22601": [
+        (
+            "Unit 1: Introduction to Machine Learning",
+            90,
+            ("Definition - Machine learning Process - ML application - types of ML - Terminologies - basic Concepts in ML - "
+            "Testing ML algorithms - Design of a Learning system - perspectives and issues of ML - Data Preprocessing Techniques."),
+        ),
+        (
+            "Unit 2: Supervised Learning Algorithms",
+            90,
+            ("Linear Models: Linear, Logistic Regression - LDA - Tree based methods: Decision Trees - ID3 - Random Forest - "
+            "Instance-Based Methods: KNN. Probabilistic Methods: Naive Bayes Classifier - Standard regularization techniques and Model validation."),
+        ),
+        (
+            "Unit 3: Unsupervised and Reinforcement Learning",
+            90,
+            ("Introduction - Clustering Algorithms - K-Means - Hierarchical Clustering - Cluster Analysis - Association Rules - "
+            "Apriori Algorithm - Dimensionality Reduction - PCA - EM algorithm. Reinforcement Learning - learning Task - Q learning."),
+        ),
+        (
+            "Unit 4: Additional Learning Methods",
+            90,
+            ("Optimization and Search - Learning set of Rules - Kernel methods - SVM - Hidden Markov Models - RBF. "
+            "Evolutionary Learning - Genetic Algorithm - Neural Networks - Perceptrons - Back propagation Algorithm - "
+            "Ensemble Learning Techniques - Bagging and boosting."),
+        ),
+        (
+            "Unit 5: Time Series Analysis",
+            90,
+            ("Time series analysis and its components - Forecasting process - Stationary and Non-Stationary Process - Testing methods - "
+            "DFT, ACF, PACF - Time series analysis techniques - AR, MA, ARMA and ARIMA."),
+        ),
+    ],
+    "IT22602": [
+        (
+            "Unit 1: Finite Automata & Lexical Analysis",
+            90,
+            ("Introduction - Basic Mathematical Notation and techniques - Finite Automaton - DFA & NDFA - Finite Automaton with "
+            "epsilon-moves - Regular Languages - Regular Expression - Equivalence of NFA and DFA - Lexical Analysis - language processors - "
+            "The Phases of Compiler - Errors Encountered in Different Phases - compiler Construction Tools."),
+        ),
+        (
+            "Unit 2: Natural Language Generation",
+            90,
+            ("Natural Language Generation: Architecture of NLG Systems - Generation Tasks and Representations - Application of NLG. "
+            "Machine Translation: Problems in Machine Translation - Characteristics of Indian Languages - Machine Translation Approaches - "
+            "Translation involving Indian Languages, Porter Stemmer, Lemmatizer."),
+        ),
+        (
+            "Unit 3: Word Level Analysis",
+            90,
+            ("Context-Free Grammars, Grammar rules for English, Treebanks, Normal Forms for grammar - Dependency Grammar - "
+            "Syntactic Parsing - Unsmoothed N-grams, Evaluating N-grams, Smoothing, Interpolation and Backoff - Word Classes, "
+            "Part-of-Speech Tagging, Rule-based, Stochastic and Transformation-based tagging, Issues in PoS tagging - Hidden Markov and Maximum Entropy models."),
+        ),
+        (
+            "Unit 4: Semantics and Pragmatics",
+            90,
+            ("Semantic Analysis: Meaning Representation - Lexical Semantics - Ambiguity - Word Sense Disambiguation. Requirements for representation, "
+            "First-Order Logic, Description Logics - Semantic analysis, Word Senses, Relations between Senses, Thematic Roles, Selectional restrictions - "
+            "Word Sense Disambiguation, WSD using Supervised, Dictionary & Thesaurus, Bootstrapping methods - Word Similarity using Thesaurus and Distributional methods."),
+        ),
+        (
+            "Unit 5: Discourse Analysis",
+            90,
+            ("Discourse segmentation, Coherence - Reference Phenomena, Anaphora Resolution using Hobbs and Centering Algorithm - "
+            "Coreference Resolution - applications."),
+        ),
+    ],
+}
 
 
 def seed_demo() -> None:
@@ -114,6 +228,29 @@ def seed_demo() -> None:
             ),
         )
         onboarding_service.finish_onboarding(conn, user_id)
+        for code, units in SEM6_SYLLABUS.items():
+            course_row = conn.execute(
+                "SELECT id FROM courses WHERE UPPER(code) = ? ORDER BY id DESC LIMIT 1",
+                (code,),
+            ).fetchone()
+            if course_row is None:
+                continue
+            for idx, (unit_title, est_mins, unit_notes) in enumerate(units, start=1):
+                existing_topic = conn.execute(
+                    "SELECT id FROM course_topics WHERE course_id = ? AND name = ?",
+                    (int(course_row["id"]), unit_title),
+                ).fetchone()
+                if existing_topic is None:
+                    academics_service.create_course_topic(
+                        conn,
+                        int(course_row["id"]),
+                        CourseTopicCreate(
+                            name=unit_title,
+                            order_index=idx,
+                            estimated_minutes=est_mins,
+                            notes=unit_notes,
+                        ),
+                    )
         print(f"Seeded demo account: {DEMO_EMAIL} / {DEMO_PASSWORD}")
 
 
