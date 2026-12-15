@@ -32,7 +32,7 @@ import {
   type GradingBand,
 } from '../lib/phase4Api';
 
-const MARKS_CACHE_KEY = 'sensei_marks_cache_v1';
+const MARKS_CACHE_KEY = 'sensei_marks_cache_v2';
 
 const SVCE_R2022_SCALE: GradingBand[] = [
   { min_percentage: 91, grade_point: 10, letter_grade: 'O' },

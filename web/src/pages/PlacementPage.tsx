@@ -43,7 +43,7 @@ import {
 
 type PlacementTab = 'roadmap' | 'practice' | 'mentor' | 'interviews' | 'companies';
 
-const PLACEMENT_CACHE_KEY = 'sensei_placement_cache_v1';
+const PLACEMENT_CACHE_KEY = 'sensei_placement_cache_v2';
 
 const KANBAN_COLUMNS: { key: CompanyStatus; label: string }[] = [
   { key: 'applied', label: 'Applied' },
@@ -108,7 +108,7 @@ export function PlacementPage() {
   // Mock interview runner state
   const [intType, setIntType] = useState('dsa');
   const [intRole, setIntRole] = useState('AI/ML & Full-Stack Developer');
-  const [intCompany, setIntCompany] = useState('Zoho');
+  const [intCompany, setIntCompany] = useState('');
   const [activeInterview, setActiveInterview] = useState<MockInterviewSessionRead | null>(null);
   const [intAnswer, setIntAnswer] = useState('');
   const [intBusy, setIntBusy] = useState(false);
@@ -866,7 +866,7 @@ export function PlacementPage() {
                   <option value="mixed">Mixed Technical</option>
                 </SelectField>
                 <InputField label="Target role" value={intRole} onChange={(e) => setIntRole(e.target.value)} />
-                <InputField label="Company (optional)" value={intCompany} onChange={(e) => setIntCompany(e.target.value)} />
+                <InputField label="Company (optional)" placeholder="Company name" value={intCompany} onChange={(e) => setIntCompany(e.target.value)} />
                 <Button variant="highlighter" type="submit" disabled={intBusy}>
                   {intBusy ? 'Starting...' : 'Begin interview'}
                 </Button>

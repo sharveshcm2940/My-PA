@@ -10,10 +10,18 @@ declare let self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-const API_READS_CACHE = 'sensei-api-reads';
+const API_READS_CACHE = 'sensei-api-reads-v2';
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST || []);
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k === 'sensei-api-reads').map((k) => caches.delete(k))),
+    ),
+  );
+});
 
 // Invalidate cached API reads whenever an authenticated mutation succeeds online
 const invalidateApiReadsPlugin = {

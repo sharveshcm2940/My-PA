@@ -46,7 +46,7 @@ import {
   type StreakRead,
 } from '../lib/sensei';
 
-const TODAY_CACHE_KEY = 'sensei_today_plan_cache_v1';
+const TODAY_CACHE_KEY = 'sensei_today_plan_cache_v2';
 
 function useCountUp(target: number, durationMs = 450) {
   const [display, setDisplay] = useState(target);

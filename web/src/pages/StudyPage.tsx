@@ -38,7 +38,7 @@ import {
   type WeakPointItem,
 } from '../lib/phase4Api';
 
-const STUDY_CACHE_KEY = 'sensei_study_cache_v1';
+const STUDY_CACHE_KEY = 'sensei_study_cache_v2';
 
 export function StudyPage() {
   const { pushToast } = useToast();
@@ -373,11 +373,17 @@ export function StudyPage() {
                 const avgMastery = topics.length
                   ? Math.round(topics.reduce((acc, t) => acc + t.mastery_level, 0) / topics.length)
                   : Math.round(course.completed_weightage);
-                const weakTopics = topics.filter((t) => t.mastery_level < 60);
+                const weakTopics = topics.filter(
+                  (t) =>
+                    (t.mastery_level > 0 && t.mastery_level < 60) ||
+                    allWeakPoints.some((w) => w.status === 'active' && w.topic_id === t.id),
+                );
                 const courseWeakCount = allWeakPoints.filter(
                   (w) => w.status === 'active' && topics.some((t) => t.id === w.topic_id),
                 ).length;
                 const roi = roiByCourse.get(course.id);
+                const hasMeasuredActivity =
+                  course.completed_weightage > 0 || (minutesByCourse[course.id] ?? 0) > 0;
                 const active = selectedCourse?.id === course.id;
 
                 return (
@@ -405,7 +411,7 @@ export function StudyPage() {
                           </span>
                           <h2 className="mt-0.5 text-lg leading-snug">{course.name}</h2>
                         </button>
-                        {roi && roi.rank <= 2 && (
+                        {roi && hasMeasuredActivity && roi.rank <= 2 && (
                           <StampBadge variant="info" className="shrink-0">
                             ROI #{roi.rank}
                           </StampBadge>
