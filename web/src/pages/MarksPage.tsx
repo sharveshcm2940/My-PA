@@ -34,6 +34,16 @@ import {
 
 const MARKS_CACHE_KEY = 'sensei_marks_cache_v1';
 
+const SVCE_R2022_SCALE: GradingBand[] = [
+  { min_percentage: 91, grade_point: 10, letter_grade: 'O' },
+  { min_percentage: 81, grade_point: 9, letter_grade: 'A+' },
+  { min_percentage: 71, grade_point: 8, letter_grade: 'A' },
+  { min_percentage: 66, grade_point: 7, letter_grade: 'B+' },
+  { min_percentage: 56, grade_point: 6, letter_grade: 'B' },
+  { min_percentage: 50, grade_point: 5, letter_grade: 'C' },
+  { min_percentage: 0, grade_point: 0, letter_grade: 'U' },
+];
+
 function SgpaLineChart({
   semesters,
   targetLine,
@@ -293,6 +303,8 @@ export function MarksPage() {
         semester: calcSemester,
         target_cgpa: targetMode === 'cgpa' ? sliderValue : undefined,
         target_sgpa: targetMode === 'sgpa' ? sliderValue : undefined,
+        endsem_weightage_default: 60,
+        min_endsem_pass_percentage: 45,
       });
       setTargetResult(res);
     } catch (err) {
@@ -451,8 +463,23 @@ export function MarksPage() {
         <PaperCard padding="md">
           <form onSubmit={handleSaveScale} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg">University grading scale (editable)</h2>
-              <MarginNote text="changes recalculate projected GP immediately" arrowDirection="left" />
+              <div>
+                <h2 className="text-lg">University grading scale (SVCE R2022 reference, editable)</h2>
+                <p className="text-xs text-[var(--color-ink-muted)]">
+                  SVCE uses relative grading per subject (class mean &amp; SD); these are the Regulation 2022 (Rev 06) reference cutoffs.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  onClick={() => setScale(SVCE_R2022_SCALE)}
+                >
+                  Load SVCE R2022 scale
+                </Button>
+                <MarginNote text="changes recalculate projected GP immediately" arrowDirection="left" />
+              </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-4 md:grid-cols-7">
               {scale.map((band, idx) => (
@@ -644,7 +671,7 @@ export function MarksPage() {
               <HighlighterMark>What do I need in the exam?</HighlighterMark>
             </h2>
             <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-              Slide your target and inspect the exact working per course. Targets requiring &gt;100% are flagged impossible.
+              Slide your target and inspect the exact working per course (40:60 FA:SA default, min 45% FAT pass floor, targets &gt;100% flagged impossible). Actual letter grades follow relative grading.
             </p>
           </div>
 

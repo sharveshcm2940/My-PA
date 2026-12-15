@@ -174,6 +174,7 @@ class EndSemTargetsRequest(BaseModel):
     target_cgpa: float | None = Field(default=None, ge=0.0, le=10.0)
     endsem_weightage_default: float = Field(default=50.0, gt=0.0, le=100.0)
     endsem_max_marks_default: float = Field(default=100.0, gt=0.0, le=1000.0)
+    min_endsem_pass_percentage: float = Field(default=0.0, ge=0.0, le=100.0)
 
     @model_validator(mode="after")
     def validate_target_present(self) -> EndSemTargetsRequest:

@@ -49,6 +49,16 @@ DEFAULT_GRADING_SCALE: tuple[GradingBand, ...] = (
     GradingBand(min_percentage=0.0, grade_point=0.0, letter_grade="F"),
 )
 
+SVCE_R2022_GRADING_SCALE: tuple[GradingBand, ...] = (
+    GradingBand(min_percentage=91.0, grade_point=10.0, letter_grade="O"),
+    GradingBand(min_percentage=81.0, grade_point=9.0, letter_grade="A+"),
+    GradingBand(min_percentage=71.0, grade_point=8.0, letter_grade="A"),
+    GradingBand(min_percentage=66.0, grade_point=7.0, letter_grade="B+"),
+    GradingBand(min_percentage=56.0, grade_point=6.0, letter_grade="B"),
+    GradingBand(min_percentage=50.0, grade_point=5.0, letter_grade="C"),
+    GradingBand(min_percentage=0.0, grade_point=0.0, letter_grade="U"),
+)
+
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
@@ -508,6 +518,15 @@ def compute_endsem_targets(
         required_total_wt_pts = (band.min_percentage / 100.0) * total_wt
         needed_endsem_wt_pts = max(0.0, required_total_wt_pts - earned_wt)
         needed_endsem_pct = round((needed_endsem_wt_pts / endsem_wt) * 100.0, 2) if endsem_wt > 0 else 0.0
+        floor_note = ""
+        if (
+            payload.min_endsem_pass_percentage > 0.0
+            and band.grade_point > 0.0
+            and endsem_wt > 0.0
+            and needed_endsem_pct < payload.min_endsem_pass_percentage
+        ):
+            needed_endsem_pct = round(payload.min_endsem_pass_percentage, 2)
+            floor_note = f" (raised to >= {payload.min_endsem_pass_percentage:.0f}% end-sem pass floor)"
         needed_endsem_marks = round((needed_endsem_pct / 100.0) * endsem_max, 2)
         achievable = needed_endsem_marks <= endsem_max + 1e-6
 
@@ -515,7 +534,7 @@ def compute_endsem_targets(
             f"{c['code']} ({st['credits']:.1f} cr): earned {earned_wt:.2f}/{completed_wt:.2f} wt so far. "
             f"Target {band.letter_grade} (GP {band.grade_point:.1f}, >={band.min_percentage:.1f}% of {total_wt:.1f} total wt = "
             f"{required_total_wt_pts:.2f} pts) -> need {needed_endsem_wt_pts:.2f}/{endsem_wt:.1f} end-sem wt "
-            f"= {needed_endsem_pct:.2f}% = {needed_endsem_marks:.2f}/{endsem_max:.1f} marks."
+            f"= {needed_endsem_pct:.2f}% = {needed_endsem_marks:.2f}/{endsem_max:.1f} marks{floor_note}."
         )
         working_steps.append(c_working)
         course_results.append(

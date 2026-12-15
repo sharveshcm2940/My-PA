@@ -340,3 +340,48 @@ def test_teaching_mode_quiz_and_1_3_7_21_spaced_reviews(client: TestClient) -> N
         assert r4["status"] == "mastered"
     finally:
         client.app.dependency_overrides.clear()
+
+
+def test_svce_r2022_grading_scale_and_45_percent_fat_floor(client: TestClient) -> None:
+    """Verify SVCE R2022 reference scale (91/81/71/66/56/50/U) and Section 16.1 45% FAT minimum."""
+    svce_bands = [
+        {"min_percentage": 91.0, "grade_point": 10.0, "letter_grade": "O"},
+        {"min_percentage": 81.0, "grade_point": 9.0, "letter_grade": "A+"},
+        {"min_percentage": 71.0, "grade_point": 8.0, "letter_grade": "A"},
+        {"min_percentage": 66.0, "grade_point": 7.0, "letter_grade": "B+"},
+        {"min_percentage": 56.0, "grade_point": 6.0, "letter_grade": "B"},
+        {"min_percentage": 50.0, "grade_point": 5.0, "letter_grade": "C"},
+        {"min_percentage": 0.0, "grade_point": 0.0, "letter_grade": "U"},
+    ]
+    put_scale = client.put("/academics/grading-scale", json={"bands": svce_bands})
+    assert put_scale.status_code == 200
+
+    c = client.post(
+        "/academics/courses",
+        json={"code": "IT22609", "name": "InfoSec", "credits": 3.0, "semester": 6},
+    ).json()
+
+    # FA = 32/40 (weightage 40%), remaining FAT = 60%
+    client.post(
+        "/academics/assessments",
+        json={"course_id": c["id"], "title": "FA Total", "kind": "midterm", "marks_obtained": 32.0, "max_marks": 40.0, "weightage": 40.0},
+    )
+    client.post(
+        "/academics/assessments",
+        json={"course_id": c["id"], "title": "FAT Exam", "kind": "exam", "exam_date": "2027-04-20", "max_marks": 100.0, "weightage": 60.0},
+    )
+
+    # Target SGPA 8.0 (A >= 71%): 32 + 0.60 * FAT >= 71 -> FAT >= 65.0/100
+    target_a = client.post(
+        "/academics/cgpa/endsem-targets",
+        json={"semester": 6, "target_sgpa": 8.0, "min_endsem_pass_percentage": 45.0},
+    ).json()
+    assert target_a["courses"][0]["needed_endsem_marks"] == 65.0
+
+    # Target SGPA 5.0 (C >= 50%): arithmetic needs 30/100, but Section 16.1 raises FAT to 45.0/100
+    target_c = client.post(
+        "/academics/cgpa/endsem-targets",
+        json={"semester": 6, "target_sgpa": 5.0, "min_endsem_pass_percentage": 45.0},
+    ).json()
+    assert target_c["courses"][0]["needed_endsem_marks"] == 45.0
+    assert "45% end-sem pass floor" in target_c["courses"][0]["working"]

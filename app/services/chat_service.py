@@ -175,6 +175,18 @@ def _build_context_sections(
     else:
         acad_lines.append("Semester Records: None recorded")
 
+    scale = academics_service.get_grading_scale(conn)
+    if scale:
+        scale_str = ", ".join(
+            f"{b.letter_grade}>={b.min_percentage:g}%(GP {b.grade_point:g})" for b in scale
+        )
+        acad_lines.append(f"Reference Grading Scale (relative grading applies per subject): {scale_str}")
+    acad_lines.append(
+        "SVCE R2022 (Rev 06) Rules: Theory = 40 FA + 60 SA (FAT raw/100 * 0.60); "
+        "FA = round((FA1+FA2+FA3)/150 * 40), each FA = 70% written + 30% activity out of 50. "
+        "Pass requires >= 50/100 overall AND >= 45% raw in FAT/SA. Actual O-C cutoffs depend on relative grading."
+    )
+
     if courses:
         acad_lines.append(f"Courses ({len(courses)} total):")
         for c in courses:

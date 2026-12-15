@@ -19,7 +19,7 @@ from app.schemas.auth import (
     OnboardingStep4,
     SignupRequest,
 )
-from app.services import auth_service, onboarding_service
+from app.services import academics_service, auth_service, onboarding_service
 from app.services.mailer_service import MailerService
 
 DEMO_EMAIL = "sharveshcm29@gmail.com"
@@ -88,6 +88,7 @@ def seed_demo() -> None:
                     OnboardingCourseInput(code="MINI-PROJ", name="Mini Project", credits=2.0),
                     OnboardingCourseInput(code="ICS-NC", name="Indian Constitution and Society", credits=0.0),
                 ],
+                grading_scale=list(academics_service.SVCE_R2022_GRADING_SCALE),
             ),
         )
         onboarding_service.save_step(

@@ -444,7 +444,13 @@ export const academicsApi = {
   getGradingScale: () => apiFetch<GradingBand[]>('/academics/grading-scale'),
   updateGradingScale: (bands: GradingBand[]) =>
     apiFetch<GradingBand[]>('/academics/grading-scale', { method: 'PUT', body: JSON.stringify({ bands }) }),
-  computeEndSemTargets: (payload: { semester: number; target_cgpa?: number; target_sgpa?: number }) =>
+  computeEndSemTargets: (payload: {
+    semester: number;
+    target_cgpa?: number;
+    target_sgpa?: number;
+    endsem_weightage_default?: number;
+    min_endsem_pass_percentage?: number;
+  }) =>
     apiFetch<EndSemTargetsResponse>('/academics/cgpa/endsem-targets', { method: 'POST', body: JSON.stringify(payload) }),
   startTeach: (topicId: number) =>
     apiFetch<TeachingSessionRead>('/academics/teach/start', { method: 'POST', body: JSON.stringify({ topic_id: topicId }) }),
