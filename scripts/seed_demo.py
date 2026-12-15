@@ -11,7 +11,7 @@ if str(ROOT) not in sys.path:
 
 from app.config import get_settings
 from app.db import db_session, init_db
-from app.schemas.academics import CourseTopicCreate
+from app.schemas.academics import CourseTopicCreate, SemesterRecordUpdate
 from app.schemas.auth import (
     OnboardingCourseInput,
     OnboardingStep1,
@@ -211,7 +211,7 @@ def seed_demo() -> None:
             3,
             OnboardingStep3(
                 completed_credits=112.0,
-                current_cgpa=7.1,
+                current_cgpa=7.11,
                 target_cgpa=7.5,
             ),
         )
@@ -228,6 +228,13 @@ def seed_demo() -> None:
             ),
         )
         onboarding_service.finish_onboarding(conn, user_id)
+        for sem, sgpa_val in ((1, 6.76), (2, 7.04), (3, 7.07), (4, 7.403), (5, 7.313)):
+            if conn.execute("SELECT 1 FROM semester_records WHERE semester = ?", (sem,)).fetchone():
+                academics_service.update_semester_record(
+                    conn,
+                    sem,
+                    SemesterRecordUpdate(sgpa=sgpa_val, notes="Official Sem 1-5 SGPA"),
+                )
         for code, units in SEM6_SYLLABUS.items():
             course_row = conn.execute(
                 "SELECT id FROM courses WHERE UPPER(code) = ? ORDER BY id DESC LIMIT 1",
