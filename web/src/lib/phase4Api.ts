@@ -419,10 +419,24 @@ export const academicsApi = {
   }) => apiFetch<CourseDetailItem>('/academics/courses', { method: 'POST', body: JSON.stringify(payload) }),
   rankRoi: () => apiFetch<CourseROIRank[]>('/academics/courses/roi'),
   listTopics: (courseId: number) => apiFetch<CourseTopicItem[]>(`/academics/courses/${courseId}/topics`),
-  createTopic: (courseId: number, name: string, estimatedMinutes = 45) =>
+  createTopic: (courseId: number, name: string, estimatedMinutes = 45, masteryLevel = 0) =>
     apiFetch<CourseTopicItem>(`/academics/courses/${courseId}/topics`, {
       method: 'POST',
-      body: JSON.stringify({ name, estimated_minutes: estimatedMinutes }),
+      body: JSON.stringify({ name, estimated_minutes: estimatedMinutes, mastery_level: masteryLevel }),
+    }),
+  updateTopic: (
+    topicId: number,
+    payload: Partial<{
+      name: string;
+      order_index: number;
+      estimated_minutes: number;
+      mastery_level: number;
+      notes: string;
+    }>,
+  ) =>
+    apiFetch<CourseTopicItem>(`/academics/topics/${topicId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
   getAssessments: (courseId?: number) =>
     apiFetch<AssessmentItem[]>(`/academics/assessments${courseId ? `?course_id=${courseId}` : ''}`),
@@ -557,8 +571,26 @@ export const placementApi = {
     deadline_reminders: string[];
   }>('/placement/summary'),
   listTopics: () => apiFetch<PlacementTopicItem[]>('/placement/topics'),
-  createTopic: (payload: { name: string; category: TopicCategory; proficiency: number }) =>
-    apiFetch<PlacementTopicItem>('/placement/topics', { method: 'POST', body: JSON.stringify(payload) }),
+  createTopic: (payload: {
+    name: string;
+    category: TopicCategory;
+    proficiency?: number;
+    status?: 'not_started' | 'learning' | 'practicing' | 'confident';
+    target_date?: string | null;
+    notes?: string;
+  }) => apiFetch<PlacementTopicItem>('/placement/topics', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTopic: (
+    id: number,
+    payload: Partial<{
+      name: string;
+      category: TopicCategory;
+      proficiency: number;
+      status: 'not_started' | 'learning' | 'practicing' | 'confident';
+      target_date: string | null;
+      notes: string;
+    }>,
+  ) => apiFetch<PlacementTopicItem>(`/placement/topics/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteTopic: (id: number) => apiFetch<null>(`/placement/topics/${id}`, { method: 'DELETE' }),
   listPractice: () => apiFetch<PracticeLogItem[]>('/placement/practice?limit=25'),
   logPractice: (payload: {
     category: TopicCategory;

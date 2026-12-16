@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowClockwise,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle,
   Code,
   FileText,
@@ -15,6 +18,7 @@ import {
   Button,
   HighlighterMark,
   InputField,
+  KanbanBoard,
   MarginNote,
   PaperCard,
   PenCheckbox,
@@ -37,20 +41,49 @@ import {
   type MockInterviewSessionRead,
   type MockResultItem,
   type PlacementRoadmapRead,
+  type PlacementTopicItem,
   type PracticeLogItem,
   type ResumeReviewRead,
+  type TopicCategory,
 } from '../lib/phase4Api';
 
-type PlacementTab = 'roadmap' | 'practice' | 'mentor' | 'interviews' | 'companies';
+type PlacementTab = 'kanban' | 'roadmap' | 'practice' | 'mentor' | 'interviews';
+type PlacementTopicStage = PlacementTopicItem['status'];
 
-const PLACEMENT_CACHE_KEY = 'sensei_placement_cache_v2';
+const PLACEMENT_CACHE_KEY = 'sensei_placement_cache_v3';
 
-const KANBAN_COLUMNS: { key: CompanyStatus; label: string }[] = [
+const TOPIC_KANBAN_COLUMNS: {
+  key: PlacementTopicStage;
+  label: string;
+  subtitle: string;
+  defaultProficiency: number;
+  wipLimit?: number;
+  accent?: 'default' | 'highlighter' | 'green';
+}[] = [
+  { key: 'not_started', label: 'To Learn', subtitle: 'Queued prep', defaultProficiency: 10 },
+  { key: 'learning', label: 'Learning', subtitle: 'Studying concepts (max 3)', defaultProficiency: 40, wipLimit: 3, accent: 'highlighter' },
+  { key: 'practicing', label: 'Practicing', subtitle: 'Drills & problems (max 3)', defaultProficiency: 70, wipLimit: 3 },
+  { key: 'confident', label: 'Confident', subtitle: 'Interview-ready', defaultProficiency: 95, accent: 'green' },
+];
+
+const TOPIC_CATEGORIES: { value: TopicCategory; label: string }[] = [
+  { value: 'dsa', label: 'DSA' },
+  { value: 'aptitude', label: 'Aptitude' },
+  { value: 'core_cs', label: 'Core CS' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'ai_ml', label: 'AI / ML' },
+  { value: 'fullstack', label: 'Full Stack' },
+  { value: 'system_design', label: 'System Design' },
+  { value: 'hr', label: 'HR' },
+  { value: 'communication', label: 'Communication' },
+];
+
+const KANBAN_COLUMNS: { key: CompanyStatus; label: string; accent?: 'default' | 'highlighter' | 'green' | 'red' }[] = [
   { key: 'applied', label: 'Applied' },
-  { key: 'oa', label: 'Test' },
-  { key: 'interview', label: 'Interview' },
-  { key: 'offer', label: 'Offer' },
-  { key: 'rejected', label: 'Rejected' },
+  { key: 'oa', label: 'Test', accent: 'highlighter' },
+  { key: 'interview', label: 'Interview', accent: 'highlighter' },
+  { key: 'offer', label: 'Offer', accent: 'green' },
+  { key: 'rejected', label: 'Rejected', accent: 'red' },
 ];
 
 const MENTOR_LADDER: { key: MentorStage; label: string }[] = [
@@ -63,7 +96,7 @@ const MENTOR_LADDER: { key: MentorStage; label: string }[] = [
 export function PlacementPage() {
   const { pushToast } = useToast();
 
-  const [tab, setTab] = useState<PlacementTab>('roadmap');
+  const [tab, setTab] = useState<PlacementTab>('kanban');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
@@ -73,6 +106,16 @@ export function PlacementPage() {
     cutoff_warnings: string[];
     deadline_reminders: string[];
   } | null>(null);
+  const [topics, setTopics] = useState<PlacementTopicItem[]>([]);
+  const [topicCategoryFilter, setTopicCategoryFilter] = useState<'all' | TopicCategory>('all');
+  const [showAddTopic, setShowAddTopic] = useState(false);
+  const [topicName, setTopicName] = useState('');
+  const [topicCat, setTopicCat] = useState<TopicCategory>('dsa');
+  const [topicStage, setTopicStage] = useState<PlacementTopicStage>('not_started');
+  const [topicTargetDate, setTopicTargetDate] = useState('');
+  const [dragTopicId, setDragTopicId] = useState<number | null>(null);
+  const [busyTopicIds, setBusyTopicIds] = useState<number[]>([]);
+
   const [roadmap, setRoadmap] = useState<PlacementRoadmapRead | null>(null);
   const [dailySet, setDailySet] = useState<DailyPracticeSetRead | null>(null);
   const [practiceLogs, setPracticeLogs] = useState<PracticeLogItem[]>([]);
@@ -133,9 +176,10 @@ export function PlacementPage() {
     setError('');
     setOfflineCached(false);
     try {
-      const [sumRes, rmRes, dpRes, pLogs, mSessions, ivList, mocks, compList, rList] =
+      const [sumRes, topicList, rmRes, dpRes, pLogs, mSessions, ivList, mocks, compList, rList] =
         await Promise.all([
           placementApi.getSummary(),
+          placementApi.listTopics().catch(() => []),
           placementApi.getRoadmap().catch(() => null),
           placementApi.getDailyPracticeToday().catch(() => null),
           placementApi.listPractice().catch(() => []),
@@ -147,6 +191,7 @@ export function PlacementPage() {
         ]);
 
       setSummary(sumRes);
+      setTopics(topicList);
       setRoadmap(rmRes);
       setDailySet(dpRes);
       setPracticeLogs(pLogs);
@@ -161,6 +206,7 @@ export function PlacementPage() {
         PLACEMENT_CACHE_KEY,
         JSON.stringify({
           summary: sumRes,
+          topics: topicList,
           roadmap: rmRes,
           dailySet: dpRes,
           companies: compList,
@@ -173,12 +219,14 @@ export function PlacementPage() {
         try {
           const cached = JSON.parse(raw) as {
             summary: typeof summary;
+            topics?: PlacementTopicItem[];
             roadmap: PlacementRoadmapRead | null;
             dailySet: DailyPracticeSetRead | null;
             companies: CompanyItem[];
             interviews: MockInterviewSessionRead[];
           };
           setSummary(cached.summary);
+          setTopics(cached.topics ?? []);
           setRoadmap(cached.roadmap);
           setDailySet(cached.dailySet);
           setCompanies(cached.companies);
@@ -393,6 +441,65 @@ export function PlacementPage() {
     }
   };
 
+  const handleAddTopic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topicName.trim()) return;
+    const stageDef = TOPIC_KANBAN_COLUMNS.find((c) => c.key === topicStage);
+    try {
+      const created = await placementApi.createTopic({
+        name: topicName.trim(),
+        category: topicCat,
+        status: topicStage,
+        proficiency: stageDef?.defaultProficiency ?? 10,
+        target_date: topicTargetDate || null,
+      });
+      setTopics((prev) => [created, ...prev]);
+      setTopicName('');
+      setTopicTargetDate('');
+      setShowAddTopic(false);
+      pushToast(`Added "${created.name}" to ${stageDef?.label ?? 'Kanban'}.`, 'success');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't add placement topic.", 'error');
+    }
+  };
+
+  const handleMoveTopic = async (topic: PlacementTopicItem, nextStatus: PlacementTopicStage) => {
+    if (topic.status === nextStatus) return;
+    const targetCol = TOPIC_KANBAN_COLUMNS.find((c) => c.key === nextStatus);
+    const nextProf = Math.max(topic.proficiency, targetCol?.defaultProficiency ?? topic.proficiency);
+    const updatedProf = nextStatus === 'not_started' ? Math.min(topic.proficiency, 20) : nextProf;
+    setBusyTopicIds((prev) => [...prev, topic.id]);
+    try {
+      const updated = await placementApi.updateTopic(topic.id, {
+        status: nextStatus,
+        proficiency: updatedProf,
+      });
+      setTopics((prev) => prev.map((t) => (t.id === topic.id ? updated : t)));
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't move topic.", 'error');
+    } finally {
+      setBusyTopicIds((prev) => prev.filter((id) => id !== topic.id));
+    }
+  };
+
+  const handleDeleteTopic = async (topic: PlacementTopicItem) => {
+    setBusyTopicIds((prev) => [...prev, topic.id]);
+    try {
+      await placementApi.deleteTopic(topic.id);
+      setTopics((prev) => prev.filter((t) => t.id !== topic.id));
+      pushToast(`Removed "${topic.name}".`, 'info');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't delete topic.", 'error');
+    } finally {
+      setBusyTopicIds((prev) => prev.filter((id) => id !== topic.id));
+    }
+  };
+
+  const filteredTopics = useMemo(() => {
+    if (topicCategoryFilter === 'all') return topics;
+    return topics.filter((t) => t.category === topicCategoryFilter);
+  }, [topics, topicCategoryFilter]);
+
   const handleReviewResume = async (e: React.FormEvent) => {
     e.preventDefault();
     if (resumeText.trim().length < 20) {
@@ -445,7 +552,7 @@ export function PlacementPage() {
         <div>
           <h1 className="text-3xl sm:text-4xl">Placement</h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-            12-week roadmap checklist, adaptive daily set, strict hint-ladder coding mentor, mocks, and company kanban.
+            Kanban boards for prep topics and company pipeline, plus 12-week roadmap, daily drill, coding mentor, and mock interviews.
           </p>
         </div>
 
@@ -489,11 +596,11 @@ export function PlacementPage() {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-[var(--color-border-hairline)] pb-3" role="tablist">
         {([
-          { id: 'roadmap', label: 'Roadmap & Diagnostic' },
+          { id: 'kanban', label: 'Kanban Board' },
+          { id: 'roadmap', label: '12-Week Roadmap' },
           { id: 'practice', label: 'Daily Practice' },
           { id: 'mentor', label: 'Coding Mentor' },
-          { id: 'interviews', label: 'Mock Interviews' },
-          { id: 'companies', label: 'Company Kanban & Resume' },
+          { id: 'interviews', label: 'Interviews & Resume' },
         ] as const).map((t) => (
           <button
             key={t.id}
@@ -512,7 +619,376 @@ export function PlacementPage() {
         ))}
       </div>
 
-      {/* TAB 1: Roadmap & 15-Question Diagnostic */}
+      {/* TAB 1 (DEFAULT): Prep Topics Kanban + Company Pipeline Kanban */}
+      {tab === 'kanban' && (
+        <div className="flex flex-col gap-8">
+          {/* A. Placement Prep Topics Kanban */}
+          <section className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl">
+                  <HighlighterMark>Prep Topics Kanban</HighlighterMark>
+                </h2>
+                <p className="mt-0.5 text-sm text-[var(--color-ink-muted)]">
+                  Pull topics left to right: To Learn &rarr; Learning &rarr; Practicing &rarr; Confident. Ask{' '}
+                  <Link to="/chat" className="font-semibold text-[var(--color-sky-blue)] underline">
+                    iduppu azhagi
+                  </Link>{' '}
+                  in Chat to assign topics or add one directly.
+                </p>
+              </div>
+              <Button variant="highlighter" size="sm" onClick={() => setShowAddTopic((p) => !p)}>
+                <Plus size={15} weight="regular" />
+                <span>{showAddTopic ? 'Close form' : 'Add prep topic'}</span>
+              </Button>
+            </div>
+
+            {showAddTopic && (
+              <PaperCard padding="md">
+                <form onSubmit={handleAddTopic} className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-4">
+                    <InputField
+                      label="Topic name"
+                      placeholder="e.g. Sliding Window / SQL Joins / OS Deadlocks"
+                      value={topicName}
+                      onChange={(e) => setTopicName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <SelectField
+                      label="Category"
+                      value={topicCat}
+                      onChange={(e) => setTopicCat(e.target.value as TopicCategory)}
+                    >
+                      {TOPIC_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <SelectField
+                      label="Column"
+                      value={topicStage}
+                      onChange={(e) => setTopicStage(e.target.value as PlacementTopicStage)}
+                    >
+                      {TOPIC_KANBAN_COLUMNS.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <InputField
+                      label="Target date"
+                      type="date"
+                      value={topicTargetDate}
+                      onChange={(e) => setTopicTargetDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="sm:col-span-1">
+                    <Button variant="highlighter" size="sm" type="submit" className="w-full">
+                      Save
+                    </Button>
+                  </div>
+                </form>
+              </PaperCard>
+            )}
+
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter prep topics by category">
+              <button
+                type="button"
+                onClick={() => setTopicCategoryFilter('all')}
+                className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
+                  topicCategoryFilter === 'all'
+                    ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                    : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                }`}
+              >
+                All ({topics.length})
+              </button>
+              {TOPIC_CATEGORIES.map((c) => {
+                const count = topics.filter((t) => t.category === c.value).length;
+                if (count === 0 && topicCategoryFilter !== c.value) return null;
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => setTopicCategoryFilter(c.value)}
+                    className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
+                      topicCategoryFilter === c.value
+                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                    }`}
+                  >
+                    {c.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <KanbanBoard
+              desktopColsClass="lg:grid-cols-4"
+              onDropCard={(colKey, e) => {
+                e.preventDefault();
+                const tid = Number(e.dataTransfer.getData('text/plain')) || dragTopicId;
+                setDragTopicId(null);
+                const found = topics.find((t) => t.id === tid);
+                if (found) handleMoveTopic(found, colKey as PlacementTopicStage);
+              }}
+              columns={TOPIC_KANBAN_COLUMNS.map((col) => {
+                const items = filteredTopics.filter((t) => t.status === col.key);
+                return {
+                  key: col.key,
+                  label: col.label,
+                  subtitle: col.subtitle,
+                  wipLimit: col.wipLimit,
+                  count: items.length,
+                  accent: col.accent,
+                };
+              })}
+              renderColumn={(colKey) => {
+                const colIdx = TOPIC_KANBAN_COLUMNS.findIndex((c) => c.key === colKey);
+                const colTopics = filteredTopics.filter((t) => t.status === colKey);
+                if (colTopics.length === 0) {
+                  return (
+                    <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">
+                      {colKey === 'not_started'
+                        ? 'No queued topics yet. Ask iduppu azhagi in Chat or add one above.'
+                        : 'Drag a topic card here or use the stage arrows.'}
+                    </p>
+                  );
+                }
+                return colTopics.map((tp) => {
+                  const busy = busyTopicIds.includes(tp.id);
+                  const prevCol = colIdx > 0 ? TOPIC_KANBAN_COLUMNS[colIdx - 1] : null;
+                  const nextCol = colIdx < TOPIC_KANBAN_COLUMNS.length - 1 ? TOPIC_KANBAN_COLUMNS[colIdx + 1] : null;
+                  return (
+                    <div
+                      key={tp.id}
+                      draggable={!busy}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', String(tp.id));
+                        setDragTopicId(tp.id);
+                      }}
+                      className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-3 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                            {tp.category.replace('_', ' ')}
+                          </span>
+                          <p className="font-heading text-sm font-bold leading-snug text-[var(--color-ink)]">
+                            {tp.name}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${tp.name}`}
+                          disabled={busy}
+                          onClick={() => handleDeleteTopic(tp)}
+                          className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)] disabled:opacity-40"
+                        >
+                          <Trash size={13} weight="regular" />
+                        </button>
+                      </div>
+
+                      <div className="mt-2">
+                        <div className="mb-1 flex justify-between text-[11px] text-[var(--color-ink-muted)]">
+                          <span>Proficiency</span>
+                          <span className="tabular-nums font-semibold text-[var(--color-ink)]">{tp.proficiency}%</span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded border border-[var(--color-ink)] bg-[var(--color-paper)]">
+                          <div
+                            className="h-full bg-[var(--color-highlighter)] transition-all duration-200"
+                            style={{ width: `${Math.min(100, Math.max(0, tp.proficiency))}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {tp.target_date && (
+                        <p className="mt-1.5 tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                          Target: {tp.target_date}
+                        </p>
+                      )}
+
+                      <div className="mt-2.5 flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy || !prevCol}
+                          onClick={() => prevCol && handleMoveTopic(tp, prevCol.key)}
+                          aria-label={prevCol ? `Move ${tp.name} back to ${prevCol.label}` : 'At first column'}
+                          className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-medium text-[var(--color-ink)] disabled:opacity-35"
+                        >
+                          <ArrowLeft size={12} weight="regular" />
+                          <span>{prevCol ? prevCol.label : 'Start'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || !nextCol}
+                          onClick={() => nextCol && handleMoveTopic(tp, nextCol.key)}
+                          aria-label={nextCol ? `Advance ${tp.name} to ${nextCol.label}` : 'At final column'}
+                          className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-ink)] bg-[var(--color-highlighter)] px-2 py-1 text-[11px] font-semibold text-[var(--color-highlighter-ink)] disabled:opacity-35"
+                        >
+                          <span>{nextCol ? nextCol.label : 'Done'}</span>
+                          <ArrowRight size={12} weight="regular" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                });
+              }}
+            />
+          </section>
+
+          {/* B. Company Pipeline Kanban */}
+          <section className="flex flex-col gap-4 border-t border-[var(--color-border-hairline)] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl">Company Pipeline Kanban</h2>
+                <p className="text-sm text-[var(--color-ink-muted)]">
+                  Track applications from Applied &rarr; Test &rarr; Interview &rarr; Offer. Cutoff &amp; deadline warnings appear in pen red.
+                </p>
+              </div>
+              <Button variant="highlighter" size="sm" onClick={() => setShowAddCompany((p) => !p)}>
+                <Plus size={15} weight="regular" />
+                <span>{showAddCompany ? 'Close form' : 'Add company'}</span>
+              </Button>
+            </div>
+
+            {showAddCompany && (
+              <PaperCard padding="md">
+                <form onSubmit={handleAddCompany} className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-3">
+                    <InputField label="Company" placeholder="Zoho / Freshworks" value={compName} onChange={(e) => setCompName(e.target.value)} required />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <InputField label="Role" placeholder="SDE / ML Engineer" value={compRole} onChange={(e) => setCompRole(e.target.value)} required />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <SelectField label="Stage" value={compStatus} onChange={(e) => setCompStatus(e.target.value as CompanyStatus)}>
+                      <option value="target">Target</option>
+                      <option value="applied">Applied</option>
+                      <option value="oa">Test (OA)</option>
+                      <option value="interview">Interview</option>
+                      <option value="offer">Offer</option>
+                      <option value="rejected">Rejected</option>
+                    </SelectField>
+                  </div>
+                  <div className="sm:col-span-1">
+                    <InputField label="Min CGPA" type="number" step="0.1" min="0" max="10" value={compMinCgpa} onChange={(e) => setCompMinCgpa(e.target.value)} />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <InputField label="Deadline" type="date" value={compDeadline} onChange={(e) => setCompDeadline(e.target.value)} />
+                  </div>
+                  <div className="sm:col-span-1">
+                    <Button variant="highlighter" size="sm" type="submit" className="w-full">
+                      Save
+                    </Button>
+                  </div>
+                </form>
+              </PaperCard>
+            )}
+
+            <KanbanBoard
+              desktopColsClass="lg:grid-cols-3 xl:grid-cols-5"
+              onDropCard={(colKey, e) => {
+                e.preventDefault();
+                const cid = Number(e.dataTransfer.getData('text/plain')) || dragCompanyId;
+                setDragCompanyId(null);
+                if (cid) handleMoveCompany(cid, colKey as CompanyStatus);
+              }}
+              columns={KANBAN_COLUMNS.map((col) => {
+                const count = companies.filter((c) => c.status === col.key || (col.key === 'applied' && c.status === 'target')).length;
+                return {
+                  key: col.key,
+                  label: col.label,
+                  count,
+                  accent: col.accent,
+                };
+              })}
+              renderColumn={(colKey) => {
+                const colCompanies = companies.filter(
+                  (c) => c.status === colKey || (colKey === 'applied' && c.status === 'target'),
+                );
+                if (colCompanies.length === 0) {
+                  return <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">No companies here</p>;
+                }
+                return colCompanies.map((comp) => {
+                  const hasRedAlert = Boolean(comp.cutoff_warning || comp.deadline_reminder);
+                  return (
+                    <div
+                      key={comp.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', String(comp.id));
+                        setDragCompanyId(comp.id);
+                      }}
+                      className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3 text-xs ${
+                        hasRedAlert ? 'border-[var(--color-pen-red)]' : 'border-[var(--color-ink)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-heading text-sm font-bold text-[var(--color-ink)]">
+                            {comp.company_name}
+                          </p>
+                          <p className="text-[var(--color-ink-muted)]">{comp.role}</p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${comp.company_name}`}
+                          onClick={() => handleDeleteCompany(comp.id)}
+                          className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
+                        >
+                          <Trash size={13} weight="regular" />
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap gap-1.5 tabular-nums text-[var(--color-ink-muted)]">
+                        {comp.min_cgpa !== null && <span>Min {comp.min_cgpa.toFixed(1)} CGPA</span>}
+                        {comp.ctc_lpa !== null && <span>· {comp.ctc_lpa} LPA</span>}
+                      </div>
+
+                      {comp.cutoff_warning && (
+                        <p className="mt-2 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
+                          {comp.cutoff_warning}
+                        </p>
+                      )}
+                      {comp.deadline_reminder && (
+                        <p className="mt-1.5 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
+                          {comp.deadline_reminder}
+                        </p>
+                      )}
+
+                      <div className="mt-2.5">
+                        <select
+                          aria-label={`Stage for ${comp.company_name}`}
+                          value={comp.status}
+                          onChange={(e) => handleMoveCompany(comp.id, e.target.value as CompanyStatus)}
+                          className="w-full rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-1 text-xs"
+                        >
+                          <option value="target">Target</option>
+                          <option value="applied">Applied</option>
+                          <option value="oa">Test</option>
+                          <option value="interview">Interview</option>
+                          <option value="offer">Offer</option>
+                          <option value="rejected">Rejected</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                });
+              }}
+            />
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: Roadmap & 15-Question Diagnostic */}
       {tab === 'roadmap' && (
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -848,9 +1324,10 @@ export function PlacementPage() {
         </div>
       )}
 
-      {/* TAB 4: Mock Interviews & Written Feedback */}
+      {/* TAB 5: Mock Interviews, Written Feedback & Resume Fixer */}
       {tab === 'interviews' && (
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="flex flex-col gap-6">
+          <div className="grid gap-6 lg:grid-cols-12">
           <div className="flex flex-col gap-4 lg:col-span-5">
             <PaperCard padding="md">
               <form onSubmit={handleStartInterview} className="flex flex-col gap-3">
@@ -962,196 +1439,50 @@ export function PlacementPage() {
             )}
           </div>
         </div>
-      )}
 
-      {/* TAB 5: Company Kanban + Pen Red Warnings + Resume Fixer */}
-      {tab === 'companies' && (
-        <div className="flex flex-col gap-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-2xl">Company Tracker</h2>
-              <p className="text-sm text-[var(--color-ink-muted)]">
-                Drag companies across columns (or use the stage selector). Cutoff &amp; deadline warnings appear in pen red.
-              </p>
+        {/* Resume Line-by-Line Fixer */}
+        <PaperCard padding="lg">
+          <form onSubmit={handleReviewResume} className="flex flex-col gap-3">
+            <div className="flex items-center gap-2">
+              <FileText size={20} weight="regular" />
+              <h3 className="text-xl">Resume line-by-line fixes</h3>
             </div>
-            <Button variant="highlighter" size="sm" onClick={() => setShowAddCompany((p) => !p)}>
-              <Plus size={15} weight="regular" />
-              <span>Add company</span>
-            </Button>
-          </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <TextareaField
+                  label="Paste resume lines"
+                  rows={4}
+                  placeholder="- Built a web app using React and FastAPI&#10;- Responsible for writing backend routes"
+                  value={resumeText}
+                  onChange={(e) => setResumeText(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col justify-between gap-3">
+                <InputField label="Target role" value={resumeRole} onChange={(e) => setResumeRole(e.target.value)} />
+                <Button variant="highlighter" type="submit" disabled={resumeBusy}>
+                  {resumeBusy ? 'Checking lines...' : 'Review resume'}
+                </Button>
+              </div>
+            </div>
+          </form>
 
-          {showAddCompany && (
-            <PaperCard padding="md">
-              <form onSubmit={handleAddCompany} className="grid gap-3 sm:grid-cols-12 sm:items-end">
-                <div className="sm:col-span-3">
-                  <InputField label="Company" placeholder="Zoho / Freshworks" value={compName} onChange={(e) => setCompName(e.target.value)} required />
+          {resumeReviews[0] && (
+            <div className="mt-5 flex flex-col gap-2.5 border-t border-[var(--color-border-hairline)] pt-4 text-sm">
+              <p className="font-semibold">{resumeReviews[0].summary}</p>
+              {resumeReviews[0].fixes.map((fix) => (
+                <div key={fix.line_number} className="rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold">Line {fix.line_number}</span>
+                    <StampBadge variant={fix.priority === 'high' ? 'due' : 'neutral'}>{fix.priority}</StampBadge>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--color-ink-muted)] line-through">{fix.original_line}</p>
+                  <p className="mt-1 text-xs font-medium text-[var(--color-pen-red-text)]">Issue: {fix.issue}</p>
+                  <p className="mt-1 text-xs text-[var(--color-margin-green-text)]">Fix: {fix.suggested_fix}</p>
                 </div>
-                <div className="sm:col-span-3">
-                  <InputField label="Role" placeholder="SDE / ML Engineer" value={compRole} onChange={(e) => setCompRole(e.target.value)} required />
-                </div>
-                <div className="sm:col-span-2">
-                  <SelectField label="Stage" value={compStatus} onChange={(e) => setCompStatus(e.target.value as CompanyStatus)}>
-                    <option value="target">Target</option>
-                    <option value="applied">Applied</option>
-                    <option value="oa">Test (OA)</option>
-                    <option value="interview">Interview</option>
-                    <option value="offer">Offer</option>
-                    <option value="rejected">Rejected</option>
-                  </SelectField>
-                </div>
-                <div className="sm:col-span-1">
-                  <InputField label="Min CGPA" type="number" step="0.1" min="0" max="10" value={compMinCgpa} onChange={(e) => setCompMinCgpa(e.target.value)} />
-                </div>
-                <div className="sm:col-span-2">
-                  <InputField label="Deadline" type="date" value={compDeadline} onChange={(e) => setCompDeadline(e.target.value)} />
-                </div>
-                <div className="sm:col-span-1">
-                  <Button variant="highlighter" size="sm" type="submit" className="w-full">
-                    Save
-                  </Button>
-                </div>
-              </form>
-            </PaperCard>
+              ))}
+            </div>
           )}
-
-          {/* Kanban Board: Applied, Test, Interview, Offer, Rejected */}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-            {KANBAN_COLUMNS.map((col) => {
-              const colCompanies = companies.filter((c) => c.status === col.key || (col.key === 'applied' && c.status === 'target'));
-              return (
-                <div
-                  key={col.key}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const cid = Number(e.dataTransfer.getData('text/plain')) || dragCompanyId;
-                    setDragCompanyId(null);
-                    if (cid) handleMoveCompany(cid, col.key);
-                  }}
-                  className="flex min-h-[240px] flex-col gap-2.5 rounded-[6px] border-[1.5px] border-dashed border-[var(--color-ink)] bg-[var(--color-paper-muted)]/60 p-3"
-                >
-                  <div className="flex items-center justify-between border-b border-[var(--color-border-hairline)] pb-2">
-                    <h3 className="text-sm font-bold uppercase tracking-wide">{col.label}</h3>
-                    <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">{colCompanies.length}</span>
-                  </div>
-
-                  {colCompanies.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">No companies here</p>
-                  ) : (
-                    colCompanies.map((comp) => {
-                      const hasRedAlert = Boolean(comp.cutoff_warning || comp.deadline_reminder);
-                      return (
-                        <div
-                          key={comp.id}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', String(comp.id));
-                            setDragCompanyId(comp.id);
-                          }}
-                          className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3 text-xs ${
-                            hasRedAlert ? 'border-[var(--color-pen-red)]' : 'border-[var(--color-ink)]'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="font-heading text-sm font-bold text-[var(--color-ink)]">
-                                {comp.company_name}
-                              </p>
-                              <p className="text-[var(--color-ink-muted)]">{comp.role}</p>
-                            </div>
-                            <button
-                              type="button"
-                              aria-label={`Delete ${comp.company_name}`}
-                              onClick={() => handleDeleteCompany(comp.id)}
-                              className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
-                            >
-                              <Trash size={13} weight="regular" />
-                            </button>
-                          </div>
-
-                          <div className="mt-2 flex flex-wrap gap-1.5 tabular-nums text-[var(--color-ink-muted)]">
-                            {comp.min_cgpa !== null && <span>Min {comp.min_cgpa.toFixed(1)} CGPA</span>}
-                            {comp.ctc_lpa !== null && <span>· {comp.ctc_lpa} LPA</span>}
-                          </div>
-
-                          {comp.cutoff_warning && (
-                            <p className="mt-2 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
-                              {comp.cutoff_warning}
-                            </p>
-                          )}
-                          {comp.deadline_reminder && (
-                            <p className="mt-1.5 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
-                              {comp.deadline_reminder}
-                            </p>
-                          )}
-
-                          <div className="mt-2.5">
-                            <select
-                              aria-label={`Stage for ${comp.company_name}`}
-                              value={comp.status}
-                              onChange={(e) => handleMoveCompany(comp.id, e.target.value as CompanyStatus)}
-                              className="w-full rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-1 text-xs"
-                            >
-                              <option value="target">Target</option>
-                              <option value="applied">Applied</option>
-                              <option value="oa">Test</option>
-                              <option value="interview">Interview</option>
-                              <option value="offer">Offer</option>
-                              <option value="rejected">Rejected</option>
-                            </select>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Resume Line-by-Line Fixer */}
-          <PaperCard padding="lg">
-            <form onSubmit={handleReviewResume} className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <FileText size={20} weight="regular" />
-                <h3 className="text-xl">Resume line-by-line fixes</h3>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <TextareaField
-                    label="Paste resume lines"
-                    rows={4}
-                    placeholder="- Built a web app using React and FastAPI&#10;- Responsible for writing backend routes"
-                    value={resumeText}
-                    onChange={(e) => setResumeText(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-col justify-between gap-3">
-                  <InputField label="Target role" value={resumeRole} onChange={(e) => setResumeRole(e.target.value)} />
-                  <Button variant="highlighter" type="submit" disabled={resumeBusy}>
-                    {resumeBusy ? 'Checking lines...' : 'Review resume'}
-                  </Button>
-                </div>
-              </div>
-            </form>
-
-            {resumeReviews[0] && (
-              <div className="mt-5 flex flex-col gap-2.5 border-t border-[var(--color-border-hairline)] pt-4 text-sm">
-                <p className="font-semibold">{resumeReviews[0].summary}</p>
-                {resumeReviews[0].fixes.map((fix) => (
-                  <div key={fix.line_number} className="rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold">Line {fix.line_number}</span>
-                      <StampBadge variant={fix.priority === 'high' ? 'due' : 'neutral'}>{fix.priority}</StampBadge>
-                    </div>
-                    <p className="mt-1 text-xs text-[var(--color-ink-muted)] line-through">{fix.original_line}</p>
-                    <p className="mt-1 text-xs font-medium text-[var(--color-pen-red-text)]">Issue: {fix.issue}</p>
-                    <p className="mt-1 text-xs text-[var(--color-margin-green-text)]">Fix: {fix.suggested_fix}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </PaperCard>
+        </PaperCard>
         </div>
       )}
     </div>

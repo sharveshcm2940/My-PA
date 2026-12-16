@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowClockwise,
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   CheckCircle,
   Pause,
@@ -16,6 +18,7 @@ import {
   Button,
   HighlighterMark,
   InputField,
+  KanbanBoard,
   MarginNote,
   PaperCard,
   SelectField,
@@ -38,7 +41,37 @@ import {
   type WeakPointItem,
 } from '../lib/phase4Api';
 
-const STUDY_CACHE_KEY = 'sensei_study_cache_v2';
+type StudyStage = 'to_study' | 'studying' | 'revision' | 'mastered';
+
+const STUDY_KANBAN_COLUMNS: {
+  key: StudyStage;
+  label: string;
+  subtitle: string;
+  targetMastery: number;
+  wipLimit?: number;
+  accent?: 'default' | 'highlighter' | 'green';
+}[] = [
+  { key: 'to_study', label: 'To Study', subtitle: 'Queued syllabus units', targetMastery: 0 },
+  {
+    key: 'studying',
+    label: 'Studying',
+    subtitle: 'Active units (WIP max 3)',
+    targetMastery: 35,
+    wipLimit: 3,
+    accent: 'highlighter',
+  },
+  { key: 'revision', label: 'Revision', subtitle: 'Recall & quiz (60–84%)', targetMastery: 70 },
+  { key: 'mastered', label: 'Mastered', subtitle: 'Exam-ready (85%+)', targetMastery: 90, accent: 'green' },
+];
+
+function getStudyStage(masteryLevel: number): StudyStage {
+  if (masteryLevel >= 85) return 'mastered';
+  if (masteryLevel >= 60) return 'revision';
+  if (masteryLevel >= 25) return 'studying';
+  return 'to_study';
+}
+
+const STUDY_CACHE_KEY = 'sensei_study_cache_v3';
 
 export function StudyPage() {
   const { pushToast } = useToast();
@@ -53,11 +86,18 @@ export function StudyPage() {
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
 
-  // Selected course / topic teaching workspace
-  const [selectedCourseId, setSelectedCourseId] = useState<number | null>(null);
+  // Selected course filter ('all' shows unified Kanban across all courses)
+  const [selectedCourseId, setSelectedCourseId] = useState<number | 'all'>('all');
   const [selectedTopic, setSelectedTopic] = useState<CourseTopicItem | null>(null);
   const [newTopicName, setNewTopicName] = useState('');
+  const [newTopicCourseId, setNewTopicCourseId] = useState<number | ''>('');
+  const [newTopicMinutes, setNewTopicMinutes] = useState('45');
+  const [newTopicStage, setNewTopicStage] = useState<StudyStage>('to_study');
+  const [showAddTopic, setShowAddTopic] = useState(false);
   const [addingTopic, setAddingTopic] = useState(false);
+  const [dragTopicId, setDragTopicId] = useState<number | null>(null);
+  const [busyTopicIds, setBusyTopicIds] = useState<number[]>([]);
+  const teachSectionRef = useRef<HTMLDivElement | null>(null);
 
   const [teachSession, setTeachSession] = useState<TeachingSessionRead | null>(null);
   const [teachLoading, setTeachLoading] = useState(false);
@@ -103,7 +143,7 @@ export function StudyPage() {
       setSessions(sessionRows);
 
       if (courseRows.length > 0) {
-        setSelectedCourseId((prev) => prev ?? courseRows[0].id);
+        setNewTopicCourseId((prev) => prev || courseRows[0].id);
         setTimerCourseId((prev) => prev || courseRows[0].id);
       }
 
@@ -166,16 +206,19 @@ export function StudyPage() {
   }, [timerRunning, pushToast]);
 
   const roiByCourse = useMemo(() => new Map(roiRanks.map((r) => [r.course_id, r])), [roiRanks]);
+  const courseById = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
 
   const selectedCourse = useMemo(
-    () => courses.find((c) => c.id === selectedCourseId) ?? courses[0] ?? null,
+    () => (selectedCourseId === 'all' ? null : courses.find((c) => c.id === selectedCourseId) ?? null),
     [courses, selectedCourseId],
   );
 
-  const selectedCourseTopics = useMemo(
-    () => (selectedCourse ? topicsMap[selectedCourse.id] ?? [] : []),
-    [selectedCourse, topicsMap],
-  );
+  const visibleTopics = useMemo(() => {
+    if (selectedCourseId === 'all') {
+      return courses.flatMap((c) => topicsMap[c.id] ?? []);
+    }
+    return topicsMap[selectedCourseId] ?? [];
+  }, [courses, selectedCourseId, topicsMap]);
 
   const minutesByCourse = useMemo(() => {
     const map: Record<number, number> = {};
@@ -187,9 +230,13 @@ export function StudyPage() {
 
   const handleSelectTopicAndTeach = async (topic: CourseTopicItem) => {
     setSelectedTopic(topic);
+    setTimerCourseId(topic.course_id);
     setTeachLoading(true);
     setQuizResult(null);
     setBackwardPlan(null);
+    window.setTimeout(() => {
+      teachSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 50);
     try {
       const session = await academicsApi.startTeach(topic.id);
       setTeachSession(session);
@@ -198,6 +245,29 @@ export function StudyPage() {
       pushToast(err instanceof ApiError ? err.message : "Couldn't start teaching session.", 'error');
     } finally {
       setTeachLoading(false);
+    }
+  };
+
+  const handleMoveTopicStage = async (topic: CourseTopicItem, targetStage: StudyStage) => {
+    const colDef = STUDY_KANBAN_COLUMNS.find((c) => c.key === targetStage);
+    if (!colDef) return;
+    if (getStudyStage(topic.mastery_level) === targetStage) return;
+
+    setBusyTopicIds((prev) => [...prev, topic.id]);
+    try {
+      const updated = await academicsApi.updateTopic(topic.id, { mastery_level: colDef.targetMastery });
+      setTopicsMap((prev) => ({
+        ...prev,
+        [topic.course_id]: (prev[topic.course_id] ?? []).map((t) => (t.id === topic.id ? updated : t)),
+      }));
+      if (selectedTopic?.id === topic.id) {
+        setSelectedTopic(updated);
+      }
+      pushToast(`Moved "${topic.name}" to ${colDef.label}.`, 'info');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't move study unit.", 'error');
+    } finally {
+      setBusyTopicIds((prev) => prev.filter((id) => id !== topic.id));
     }
   };
 
@@ -240,16 +310,27 @@ export function StudyPage() {
 
   const handleAddTopic = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCourse || !newTopicName.trim()) return;
+    const targetCourseId =
+      selectedCourseId !== 'all' ? selectedCourseId : Number(newTopicCourseId || courses[0]?.id);
+    if (!targetCourseId || !newTopicName.trim()) return;
+    const mins = Math.max(10, Math.min(600, Number(newTopicMinutes) || 45));
+    const stageDef = STUDY_KANBAN_COLUMNS.find((c) => c.key === newTopicStage);
+
     setAddingTopic(true);
     try {
-      const created = await academicsApi.createTopic(selectedCourse.id, newTopicName.trim());
+      const created = await academicsApi.createTopic(
+        targetCourseId,
+        newTopicName.trim(),
+        mins,
+        stageDef?.targetMastery ?? 0,
+      );
       setNewTopicName('');
+      setShowAddTopic(false);
       setTopicsMap((prev) => ({
         ...prev,
-        [selectedCourse.id]: [...(prev[selectedCourse.id] ?? []), created],
+        [targetCourseId]: [...(prev[targetCourseId] ?? []), created],
       }));
-      pushToast(`Added topic "${created.name}".`, 'success');
+      pushToast(`Added "${created.name}" to ${stageDef?.label ?? 'To Study'}.`, 'success');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : "Couldn't add topic.", 'error');
     } finally {
@@ -333,15 +414,19 @@ export function StudyPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-3xl sm:text-4xl">Study &amp; Focus</h1>
+          <h1 className="text-3xl sm:text-4xl">Study Kanban</h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-            First-principles teaching, 2–3 question mastery checks, 1/3/7/21-day spaced revision, and paper Pomodoro logs.
+            Pull syllabus units through To Study &rarr; Studying &rarr; Revision &rarr; Mastered. Keep WIP small, teach &amp; quiz to advance.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <StampBadge variant={dueReviews.length > 0 ? 'due' : 'done'} className="tabular-nums">
             {dueReviews.length} DUE FOR REVISION
           </StampBadge>
+          <Button variant="highlighter" size="sm" onClick={() => setShowAddTopic((prev) => !prev)}>
+            <Plus size={15} weight="regular" />
+            <span>{showAddTopic ? 'Close form' : 'Add unit'}</span>
+          </Button>
         </div>
       </div>
 
@@ -363,286 +448,434 @@ export function StudyPage() {
           </div>
         </PaperCard>
       ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-12">
-          {/* Left Main Column: Courses + Topic Detail Teach/Quiz + Revision Queue */}
-          <div className="flex flex-col gap-6 lg:col-span-8">
-            {/* Course Cards Grid (2-col asymmetric feel) */}
-            <div className="grid gap-4 sm:grid-cols-2">
+        <>
+          {/* Add unit form */}
+          {showAddTopic && (
+            <PaperCard padding="md">
+              <form onSubmit={handleAddTopic} className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                <div className="sm:col-span-3">
+                  <SelectField
+                    label="Course"
+                    value={selectedCourseId !== 'all' ? selectedCourseId : newTopicCourseId}
+                    onChange={(e) => setNewTopicCourseId(Number(e.target.value))}
+                    disabled={selectedCourseId !== 'all'}
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                </div>
+                <div className="sm:col-span-4">
+                  <InputField
+                    label="Unit / topic name"
+                    placeholder="e.g. Backpropagation & Vanishing Gradients"
+                    value={newTopicName}
+                    onChange={(e) => setNewTopicName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <InputField
+                    label="Est. mins"
+                    type="number"
+                    min={10}
+                    max={600}
+                    value={newTopicMinutes}
+                    onChange={(e) => setNewTopicMinutes(e.target.value)}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <SelectField
+                    label="Stage"
+                    value={newTopicStage}
+                    onChange={(e) => setNewTopicStage(e.target.value as StudyStage)}
+                  >
+                    {STUDY_KANBAN_COLUMNS.map((col) => (
+                      <option key={col.key} value={col.key}>
+                        {col.label}
+                      </option>
+                    ))}
+                  </SelectField>
+                </div>
+                <div className="sm:col-span-1">
+                  <Button variant="highlighter" size="sm" type="submit" disabled={addingTopic || !newTopicName.trim()} className="w-full">
+                    Save
+                  </Button>
+                </div>
+              </form>
+            </PaperCard>
+          )}
+
+          {/* Course Filter Strip */}
+          <div className="flex flex-col gap-3 border-b border-[var(--color-border-hairline)] pb-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter syllabus units by course">
+              <button
+                type="button"
+                onClick={() => setSelectedCourseId('all')}
+                className={`press-feedback rounded-[6px] border-[1.5px] px-3 py-1.5 text-xs font-semibold ${
+                  selectedCourseId === 'all'
+                    ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                    : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
+                }`}
+              >
+                All Courses ({courses.reduce((acc, c) => acc + (topicsMap[c.id]?.length ?? 0), 0)})
+              </button>
               {courses.map((course) => {
                 const topics = topicsMap[course.id] ?? [];
                 const avgMastery = topics.length
                   ? Math.round(topics.reduce((acc, t) => acc + t.mastery_level, 0) / topics.length)
                   : Math.round(course.completed_weightage);
-                const weakTopics = topics.filter(
-                  (t) =>
-                    (t.mastery_level > 0 && t.mastery_level < 60) ||
-                    allWeakPoints.some((w) => w.status === 'active' && w.topic_id === t.id),
-                );
-                const courseWeakCount = allWeakPoints.filter(
-                  (w) => w.status === 'active' && topics.some((t) => t.id === w.topic_id),
-                ).length;
                 const roi = roiByCourse.get(course.id);
                 const hasMeasuredActivity =
                   course.completed_weightage > 0 || (minutesByCourse[course.id] ?? 0) > 0;
-                const active = selectedCourse?.id === course.id;
+                const active = selectedCourseId === course.id;
 
                 return (
-                  <div
+                  <button
                     key={course.id}
-                    className={`paper-slip flex flex-col justify-between gap-3 p-4 transition-colors ${
-                      active ? 'ring-2 ring-[var(--color-highlighter)]' : ''
+                    type="button"
+                    onClick={() => {
+                      setSelectedCourseId(course.id);
+                      setTimerCourseId(course.id);
+                      setBackwardPlan(null);
+                    }}
+                    className={`press-feedback inline-flex items-center gap-1.5 rounded-[6px] border-[1.5px] px-2.5 py-1.5 text-xs ${
+                      active
+                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold'
+                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedCourseId(course.id);
-                            setSelectedTopic(null);
-                            setTeachSession(null);
-                            setQuizResult(null);
-                            setBackwardPlan(null);
-                          }}
-                          className="text-left hover:underline"
-                        >
-                          <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
-                            {course.code} · {course.credits} cr
-                          </span>
-                          <h2 className="mt-0.5 text-lg leading-snug">{course.name}</h2>
-                        </button>
-                        {roi && hasMeasuredActivity && roi.rank <= 2 && (
-                          <StampBadge variant="info" className="shrink-0">
-                            ROI #{roi.rank}
-                          </StampBadge>
-                        )}
-                      </div>
-
-                      <div className="mt-3">
-                        <div className="mb-1 flex justify-between text-xs text-[var(--color-ink-muted)]">
-                          <span>Progress / mastery</span>
-                          <span className="tabular-nums font-semibold text-[var(--color-ink)]">{avgMastery}%</span>
-                        </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded border border-[var(--color-ink)] bg-[var(--color-paper)]">
-                          <div
-                            className="h-full bg-[var(--color-highlighter)] transition-all duration-300"
-                            style={{ width: `${Math.min(100, Math.max(0, avgMastery))}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      {weakTopics.length > 0 && (
-                        <p className="mt-2.5 text-xs text-[var(--color-pen-red-text)]">
-                          Weak: {weakTopics.slice(0, 2).map((t) => t.name).join(', ')}
-                          {weakTopics.length > 2 ? ` +${weakTopics.length - 2}` : ''}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-hairline)] pt-2.5 text-xs text-[var(--color-ink-muted)]">
-                      <span className="tabular-nums">
-                        {topics.length} topics · {minutesByCourse[course.id] ?? 0}m logged
-                        {courseWeakCount > 0 ? ` · ${courseWeakCount} weak Qs` : ''}
+                    <span className="font-bold uppercase">{course.code}</span>
+                    <span className="tabular-nums opacity-80">{avgMastery}%</span>
+                    {roi && hasMeasuredActivity && roi.rank <= 2 && (
+                      <span className="rounded bg-[var(--color-paper)] px-1 text-[10px] font-bold">
+                        ROI #{roi.rank}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCourseId(course.id)}
-                        className="font-semibold text-[var(--color-sky-blue)] hover:underline"
-                      >
-                        Open topics &rarr;
-                      </button>
-                    </div>
-                  </div>
+                    )}
+                  </button>
                 );
               })}
             </div>
 
-            {/* Selected Course Topic Index & Teach/Quiz Studio */}
             {selectedCourse && (
-              <PaperCard padding="lg">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-4">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
-                      {selectedCourse.code} · Syllabus &amp; Teaching Mode
-                    </span>
-                    <h2 className="mt-0.5 text-2xl">{selectedCourse.name}</h2>
-                  </div>
-                  <Button variant="secondary" size="sm" onClick={() => handleBuildBackwardPlan(selectedCourse.id)}>
-                    <BookOpen size={15} weight="regular" />
-                    <span>Backward exam plan</span>
-                  </Button>
-                </div>
-
-                {/* Topics list */}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {selectedCourseTopics.map((topic) => (
-                    <button
-                      key={topic.id}
-                      type="button"
-                      onClick={() => handleSelectTopicAndTeach(topic)}
-                      className={`press-feedback rounded-[6px] border-[1.5px] px-3 py-1.5 text-left text-sm ${
-                        selectedTopic?.id === topic.id
-                          ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold'
-                          : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
-                      }`}
-                    >
-                      <span>{topic.name}</span>{' '}
-                      <span className="tabular-nums text-xs opacity-80">({topic.mastery_level}%)</span>
-                    </button>
-                  ))}
-                  {selectedCourseTopics.length === 0 && (
-                    <p className="text-sm text-[var(--color-ink-muted)]">No topics yet—add your first syllabus unit below.</p>
-                  )}
-                </div>
-
-                <form onSubmit={handleAddTopic} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <div className="flex-1">
-                    <InputField
-                      label="Add topic to this course"
-                      placeholder="e.g. Backpropagation & Vanishing Gradients"
-                      value={newTopicName}
-                      onChange={(e) => setNewTopicName(e.target.value)}
-                    />
-                  </div>
-                  <Button variant="secondary" size="md" type="submit" disabled={addingTopic || !newTopicName.trim()}>
-                    <Plus size={16} weight="regular" />
-                    <span>Add topic</span>
-                  </Button>
-                </form>
-
-                {selectedTopic?.notes && (
-                  <div className="mt-4 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 text-sm text-[var(--color-ink)]">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
-                      Syllabus portions · {selectedTopic.name}
-                    </span>
-                    <p className="mt-1 leading-relaxed text-[var(--color-ink-muted)]">{selectedTopic.notes}</p>
-                  </div>
-                )}
-
-                {/* Active Topic Teach + Quiz Box */}
-                {teachLoading ? (
-                  <div className="mt-5">
-                    <SkeletonCard rows={4} />
-                  </div>
-                ) : teachSession && selectedTopic ? (
-                  <div className="mt-6 flex flex-col gap-4 border-t border-[var(--color-border-hairline)] pt-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xl">
-                        <HighlighterMark>{teachSession.topic_name}</HighlighterMark>
-                      </h3>
-                      <StampBadge variant="info">{teachSession.source === 'ollama' ? 'LOCAL LLM' : 'FIRST PRINCIPLES'}</StampBadge>
-                    </div>
-
-                    <div className="rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-4 text-sm leading-relaxed whitespace-pre-wrap">
-                      {teachSession.explanation}
-                    </div>
-
-                    <form onSubmit={handleSubmitQuiz} className="flex flex-col gap-4">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-base font-bold">Check your understanding ({teachSession.questions.length} questions)</h4>
-                        <MarginNote text="wrong answers queue at 1, 3, 7, 21d" arrowDirection="left" />
-                      </div>
-                      {teachSession.questions.map((q, idx) => (
-                        <TextareaField
-                          key={idx}
-                          label={`Q${idx + 1}: ${q.question}`}
-                          rows={2}
-                          placeholder="Write your answer in plain words..."
-                          value={quizAnswers[idx] ?? ''}
-                          onChange={(e) => {
-                            const next = [...quizAnswers];
-                            next[idx] = e.target.value;
-                            setQuizAnswers(next);
-                          }}
-                        />
-                      ))}
-                      <div className="flex justify-end">
-                        <Button variant="highlighter" type="submit" disabled={submittingQuiz}>
-                          {submittingQuiz ? 'Checking...' : 'Check answers'}
-                        </Button>
-                      </div>
-                    </form>
-
-                    {quizResult && (
-                      <div className="flex flex-col gap-3 rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-heading text-lg font-bold">
-                            Score: {quizResult.score}/{quizResult.total_questions}
-                          </span>
-                          <StampBadge variant={quizResult.score === quizResult.total_questions ? 'done' : 'due'}>
-                            MASTERY {quizResult.new_mastery_level}%
-                          </StampBadge>
-                        </div>
-                        {quizResult.evaluations.map((ev, i) => (
-                          <div
-                            key={i}
-                            className={`rounded border p-2.5 text-sm ${
-                              ev.is_correct
-                                ? 'border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)]'
-                                : 'border-[var(--color-pen-red)] bg-[var(--color-pen-red-tint)]'
-                            }`}
-                          >
-                            <p className="font-semibold">{ev.question}</p>
-                            <p className="mt-1 text-xs">{ev.feedback}</p>
-                          </div>
-                        ))}
-                        {quizResult.scheduled_weak_points.length > 0 && (
-                          <p className="text-xs font-medium text-[var(--color-pen-red-text)]">
-                            Added {quizResult.scheduled_weak_points.length} weak point(s) to spaced repetition (first review in 1 day).
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-
-                {backwardPlan && (
-                  <div className="mt-5 rounded-[6px] border border-[var(--color-ink)] bg-[var(--color-paper)] p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-lg">Backward Plan to {backwardPlan.exam_date}</h3>
-                      <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">
-                        {backwardPlan.days_until_exam} days remaining
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm font-medium">{backwardPlan.first_action}</p>
-                    <div className="mt-3 flex max-h-56 flex-col gap-2 overflow-y-auto text-xs">
-                      {backwardPlan.schedule.slice(0, 10).map((day) => (
-                        <div key={day.study_date} className="flex justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-1.5">
-                          <span className="tabular-nums font-semibold">{day.study_date} ({day.phase.replace('_', ' ')})</span>
-                          <span className="text-right text-[var(--color-ink-muted)]">{day.items.join(' · ')}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </PaperCard>
+              <Button variant="secondary" size="sm" onClick={() => handleBuildBackwardPlan(selectedCourse.id)}>
+                <BookOpen size={15} weight="regular" />
+                <span>{selectedCourse.code} backward plan</span>
+              </Button>
             )}
+          </div>
 
-            {/* Spaced Revision Queue (1, 3, 7, 21 days) */}
-            <PaperCard padding="lg">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-3">
-                <div className="flex items-center gap-2">
-                  <Repeat size={20} weight="regular" />
-                  <h2 className="text-xl">Spaced Revision Queue (1, 3, 7, 21 days)</h2>
-                </div>
-                <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">
-                  {dueReviews.length} due now · {allWeakPoints.filter((w) => w.status === 'active').length} total active
-                </span>
-              </div>
+          {/* Study Kanban Board: To Study -> Studying (WIP 3) -> Revision -> Mastered */}
+          {(() => {
+            const sumMins = (arr: CourseTopicItem[]) => arr.reduce((acc, t) => acc + t.estimated_minutes, 0);
+            return (
+              <KanbanBoard
+                desktopColsClass="lg:grid-cols-4"
+                onDropCard={(colKey, e) => {
+                  e.preventDefault();
+                  const tid = Number(e.dataTransfer.getData('text/plain')) || dragTopicId;
+                  setDragTopicId(null);
+                  const found = visibleTopics.find((t) => t.id === tid);
+                  if (found) handleMoveTopicStage(found, colKey as StudyStage);
+                }}
+                columns={STUDY_KANBAN_COLUMNS.map((col) => {
+                  const items = visibleTopics.filter((t) => getStudyStage(t.mastery_level) === col.key);
+                  return {
+                    key: col.key,
+                    label: col.label,
+                    subtitle: col.subtitle,
+                    wipLimit: col.wipLimit,
+                    count: items.length,
+                    metaText: `${sumMins(items)}m`,
+                    accent: col.accent,
+                  };
+                })}
+                renderColumn={(colKey) => {
+                  const colIdx = STUDY_KANBAN_COLUMNS.findIndex((c) => c.key === colKey);
+                  const items = visibleTopics.filter((t) => getStudyStage(t.mastery_level) === colKey);
 
-              {dueReviews.length === 0 ? (
-                <p className="text-sm text-[var(--color-ink-muted)]">
-                  No spaced-repetition items due right now. Quiz any topic above—missed questions enter this queue automatically at 1, 3, 7, and 21 days.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {dueReviews.map((wp) => {
-                    const revealed = revealedWeakIds.includes(wp.id);
-                    const busy = busyWeakId === wp.id;
+                  if (items.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">
+                        {colKey === 'to_study'
+                          ? 'No queued units for this filter. Add a syllabus unit above.'
+                          : 'Drag a syllabus unit here or tap stage arrows.'}
+                      </p>
+                    );
+                  }
+
+                  return items.map((topic) => {
+                    const course = courseById.get(topic.course_id);
+                    const weakCount = allWeakPoints.filter(
+                      (w) => w.status === 'active' && w.topic_id === topic.id,
+                    ).length;
+                    const busy = busyTopicIds.includes(topic.id);
+                    const isTeaching = selectedTopic?.id === topic.id;
+                    const prevCol = colIdx > 0 ? STUDY_KANBAN_COLUMNS[colIdx - 1] : null;
+                    const nextCol = colIdx < STUDY_KANBAN_COLUMNS.length - 1 ? STUDY_KANBAN_COLUMNS[colIdx + 1] : null;
+
                     return (
                       <div
-                        key={wp.id}
-                        className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3.5"
+                        key={topic.id}
+                        draggable={!busy}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('text/plain', String(topic.id));
+                          setDragTopicId(topic.id);
+                        }}
+                        className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3 text-xs transition-shadow ${
+                          isTeaching
+                            ? 'border-[var(--color-ink)] ring-2 ring-[var(--color-highlighter)]'
+                            : weakCount > 0
+                              ? 'border-[var(--color-pen-red)]'
+                              : 'border-[var(--color-ink)]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                            {course?.code ?? `Course #${topic.course_id}`} · {topic.estimated_minutes}m
+                          </span>
+                          {weakCount > 0 ? (
+                            <StampBadge variant="due" className="tabular-nums">
+                              {weakCount} WEAK Q
+                            </StampBadge>
+                          ) : (
+                            <span className="tabular-nums font-bold text-[var(--color-ink)]">{topic.mastery_level}%</span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 font-heading text-sm font-bold leading-snug text-[var(--color-ink)]">
+                          {topic.name}
+                        </p>
+
+                        {topic.notes && (
+                          <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[var(--color-ink-muted)]">
+                            {topic.notes}
+                          </p>
+                        )}
+
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded border border-[var(--color-ink)] bg-[var(--color-paper)]">
+                          <div
+                            className="h-full bg-[var(--color-highlighter)] transition-all duration-200"
+                            style={{ width: `${Math.min(100, Math.max(0, topic.mastery_level))}%` }}
+                          />
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTopicAndTeach(topic)}
+                            className="press-feedback flex-1 rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-semibold text-[var(--color-ink)] hover:bg-[var(--color-paper-muted)]"
+                          >
+                            Teach &amp; Quiz
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTopic(topic);
+                              setTimerCourseId(topic.course_id);
+                              pushToast(`Focus timer linked to ${course?.code ?? 'course'}: ${topic.name}`, 'info');
+                            }}
+                            className="press-feedback rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-medium text-[var(--color-ink-muted)] hover:border-[var(--color-ink)] hover:text-[var(--color-ink)]"
+                          >
+                            Focus
+                          </button>
+                        </div>
+
+                        <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-[var(--color-border-hairline)] pt-2">
+                          <button
+                            type="button"
+                            disabled={busy || !prevCol}
+                            onClick={() => prevCol && handleMoveTopicStage(topic, prevCol.key)}
+                            aria-label={prevCol ? `Move ${topic.name} back to ${prevCol.label}` : 'At first stage'}
+                            className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink)] disabled:opacity-35"
+                          >
+                            <ArrowLeft size={11} weight="regular" />
+                            <span>{prevCol ? prevCol.label : 'Start'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || !nextCol}
+                            onClick={() => nextCol && handleMoveTopicStage(topic, nextCol.key)}
+                            aria-label={nextCol ? `Advance ${topic.name} to ${nextCol.label}` : 'Mastered'}
+                            className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-ink)] bg-[var(--color-highlighter)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-highlighter-ink)] disabled:opacity-35"
+                          >
+                            <span>{nextCol ? nextCol.label : 'Done'}</span>
+                            <ArrowRight size={11} weight="regular" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  });
+                }}
+              />
+            );
+          })()}
+
+          {/* Bottom Split: Active Topic Teach/Quiz + Revision Queue (8 cols) & Pomodoro Focus Timer (4 cols) */}
+          <div className="grid items-start gap-6 lg:grid-cols-12">
+            <div className="flex flex-col gap-6 lg:col-span-8">
+              <div ref={teachSectionRef}>
+                <PaperCard padding="lg">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-3">
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                        {selectedTopic
+                          ? `${courseById.get(selectedTopic.course_id)?.code ?? ''} · Teaching & Mastery Check`
+                          : 'First-Principles Studio'}
+                      </span>
+                      <h2 className="mt-0.5 text-xl">
+                        {selectedTopic ? selectedTopic.name : 'Pick any card above to start Teach & Quiz'}
+                      </h2>
+                    </div>
+                  </div>
+
+                  {selectedTopic?.notes && (
+                    <div className="mt-4 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 text-sm text-[var(--color-ink)]">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                        Syllabus portions · {selectedTopic.name}
+                      </span>
+                      <p className="mt-1 leading-relaxed text-[var(--color-ink-muted)]">{selectedTopic.notes}</p>
+                    </div>
+                  )}
+
+                  {teachLoading ? (
+                    <div className="mt-5">
+                      <SkeletonCard rows={4} />
+                    </div>
+                  ) : teachSession && selectedTopic ? (
+                    <div className="mt-5 flex flex-col gap-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xl">
+                          <HighlighterMark>{teachSession.topic_name}</HighlighterMark>
+                        </h3>
+                        <StampBadge variant="info">
+                          {teachSession.source === 'ollama' ? 'LOCAL LLM' : 'FIRST PRINCIPLES'}
+                        </StampBadge>
+                      </div>
+
+                      <div className="whitespace-pre-wrap rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-4 text-sm leading-relaxed">
+                        {teachSession.explanation}
+                      </div>
+
+                      <form onSubmit={handleSubmitQuiz} className="flex flex-col gap-4">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-base font-bold">
+                            Check your understanding ({teachSession.questions.length} questions)
+                          </h4>
+                          <MarginNote text="wrong answers queue at 1, 3, 7, 21d" arrowDirection="left" />
+                        </div>
+                        {teachSession.questions.map((q, idx) => (
+                          <TextareaField
+                            key={idx}
+                            label={`Q${idx + 1}: ${q.question}`}
+                            rows={2}
+                            placeholder="Write your answer in plain words..."
+                            value={quizAnswers[idx] ?? ''}
+                            onChange={(e) => {
+                              const next = [...quizAnswers];
+                              next[idx] = e.target.value;
+                              setQuizAnswers(next);
+                            }}
+                          />
+                        ))}
+                        <div className="flex justify-end">
+                          <Button variant="highlighter" type="submit" disabled={submittingQuiz}>
+                            {submittingQuiz ? 'Checking...' : 'Check answers'}
+                          </Button>
+                        </div>
+                      </form>
+
+                      {quizResult && (
+                        <div className="flex flex-col gap-3 rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-heading text-lg font-bold">
+                              Score: {quizResult.score}/{quizResult.total_questions}
+                            </span>
+                            <StampBadge variant={quizResult.score === quizResult.total_questions ? 'done' : 'due'}>
+                              MASTERY {quizResult.new_mastery_level}%
+                            </StampBadge>
+                          </div>
+                          {quizResult.evaluations.map((ev, i) => (
+                            <div
+                              key={i}
+                              className={`rounded border p-2.5 text-sm ${
+                                ev.is_correct
+                                  ? 'border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)]'
+                                  : 'border-[var(--color-pen-red)] bg-[var(--color-pen-red-tint)]'
+                              }`}
+                            >
+                              <p className="font-semibold">{ev.question}</p>
+                              <p className="mt-1 text-xs">{ev.feedback}</p>
+                            </div>
+                          ))}
+                          {quizResult.scheduled_weak_points.length > 0 && (
+                            <p className="text-xs font-medium text-[var(--color-pen-red-text)]">
+                              Added {quizResult.scheduled_weak_points.length} weak point(s) to spaced repetition (first review in 1 day).
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-[var(--color-ink-muted)]">
+                      Tap &ldquo;Teach &amp; Quiz&rdquo; on any Kanban card above to get a first-principles explanation and 2–3 recall questions. Passing moves the card automatically toward Revision and Mastered.
+                    </p>
+                  )}
+
+                  {backwardPlan && (
+                    <div className="mt-5 rounded-[6px] border border-[var(--color-ink)] bg-[var(--color-paper)] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-lg">Backward Plan to {backwardPlan.exam_date}</h3>
+                        <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">
+                          {backwardPlan.days_until_exam} days remaining
+                        </span>
+                      </div>
+                      <p className="mt-1 text-sm font-medium">{backwardPlan.first_action}</p>
+                      <div className="mt-3 flex max-h-56 flex-col gap-2 overflow-y-auto text-xs">
+                        {backwardPlan.schedule.slice(0, 10).map((day) => (
+                          <div
+                            key={day.study_date}
+                            className="flex justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-1.5"
+                          >
+                            <span className="tabular-nums font-semibold">
+                              {day.study_date} ({day.phase.replace('_', ' ')})
+                            </span>
+                            <span className="text-right text-[var(--color-ink-muted)]">{day.items.join(' · ')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </PaperCard>
+              </div>
+
+              {/* Spaced Revision Queue (1, 3, 7, 21 days) */}
+              <PaperCard padding="lg">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-3">
+                  <div className="flex items-center gap-2">
+                    <Repeat size={20} weight="regular" />
+                    <h2 className="text-xl">Spaced Revision Queue (1, 3, 7, 21 days)</h2>
+                  </div>
+                  <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">
+                    {dueReviews.length} due now · {allWeakPoints.filter((w) => w.status === 'active').length} total active
+                  </span>
+                </div>
+
+                {dueReviews.length === 0 ? (
+                  <p className="text-sm text-[var(--color-ink-muted)]">
+                    No spaced-repetition items due right now. Quiz any topic above—missed questions enter this queue automatically at 1, 3, 7, and 21 days.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {dueReviews.map((wp) => {
+                      const revealed = revealedWeakIds.includes(wp.id);
+                      const busy = busyWeakId === wp.id;
+                      return (
+                        <div
+                          key={wp.id}
+                          className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3.5"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
@@ -858,6 +1091,7 @@ export function StudyPage() {
             </PaperCard>
           </div>
         </div>
+        </>
       )}
     </div>
   );

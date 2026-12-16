@@ -15,6 +15,7 @@ import {
 import {
   Button,
   InputField,
+  KanbanBoard,
   PaperCard,
   PenCheckbox,
   PencilDoodle,
@@ -59,6 +60,7 @@ interface TaskRowCardProps {
   onDelete: (task: TaskItem) => void;
   onDragStart?: (taskId: number) => void;
   compact?: boolean;
+  showKanbanStageActions?: boolean;
 }
 
 function TaskSlipCard({
@@ -71,6 +73,7 @@ function TaskSlipCard({
   onDelete,
   onDragStart,
   compact = false,
+  showKanbanStageActions = false,
 }: TaskRowCardProps) {
   const touchStartX = useRef<number | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
@@ -166,7 +169,46 @@ function TaskSlipCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
-          {!compact && task.status === 'pending' && (
+          {showKanbanStageActions && (
+            <div
+              className="flex items-center gap-1 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-0.5 text-[11px]"
+              role="group"
+              aria-label={`Move ${task.title} stage`}
+            >
+              {([
+                { key: 'pending', label: 'To Do' },
+                { key: 'in_progress', label: 'Doing' },
+                { key: 'completed', label: 'Done' },
+              ] as const).map((stage) => {
+                const isCurrent =
+                  stage.key === 'pending'
+                    ? task.status === 'pending' || task.status === 'missed'
+                    : task.status === stage.key;
+                return (
+                  <button
+                    key={stage.key}
+                    type="button"
+                    disabled={busy || isCurrent}
+                    onClick={() =>
+                      stage.key === 'completed'
+                        ? onToggleComplete(task, true)
+                        : task.status === 'completed' && stage.key === 'pending'
+                          ? onToggleComplete(task, false)
+                          : onUpdateStatus(task, stage.key)
+                    }
+                    className={`press-feedback rounded-[4px] px-2 py-0.5 font-semibold transition-colors ${
+                      isCurrent
+                        ? 'bg-[var(--color-ink)] text-[var(--color-paper-card)]'
+                        : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-paper-muted)] hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    {stage.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!showKanbanStageActions && !compact && task.status === 'pending' && (
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => onUpdateStatus(task, 'in_progress')}>
               Start
             </Button>
@@ -219,7 +261,7 @@ export function TasksPage() {
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [viewMode, setViewMode] = useState<ViewMode>('board');
   const [statusTab, setStatusTab] = useState<StatusTab>('active');
   const [courseFilter, setCourseFilter] = useState('all');
   const [busyIds, setBusyIds] = useState<number[]>([]);
@@ -346,17 +388,24 @@ export function TasksPage() {
     return ['all', ...Array.from(set)];
   }, [courses, tasks]);
 
-  const visibleTasks = useMemo(() => {
+  const courseScopedTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (t.status === 'cancelled') return false;
-      if (statusTab === 'active' && t.status === 'completed') return false;
-      if (statusTab === 'completed' && t.status !== 'completed') return false;
       if (courseFilter !== 'all' && t.course_category.toLowerCase() !== courseFilter.toLowerCase()) {
         return false;
       }
       return true;
     });
-  }, [tasks, statusTab, courseFilter]);
+  }, [tasks, courseFilter]);
+
+  const visibleTasks = useMemo(() => {
+    if (viewMode === 'board') return courseScopedTasks;
+    return courseScopedTasks.filter((t) => {
+      if (statusTab === 'active' && t.status === 'completed') return false;
+      if (statusTab === 'completed' && t.status !== 'completed') return false;
+      return true;
+    });
+  }, [courseScopedTasks, statusTab, viewMode]);
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -654,26 +703,38 @@ export function TasksPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-0.5 text-xs">
-            {(['active', 'completed', 'all'] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setStatusTab(tab)}
-                className={`rounded-[4px] px-2.5 py-1 font-medium capitalize ${
-                  statusTab === tab ? 'bg-[var(--color-ink)] text-[var(--color-paper-card)]' : 'text-[var(--color-ink)]'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
+          {viewMode !== 'board' && (
+            <div className="flex rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-0.5 text-xs">
+              {(['active', 'completed', 'all'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setStatusTab(tab)}
+                  className={`rounded-[4px] px-2.5 py-1 font-medium capitalize ${
+                    statusTab === tab ? 'bg-[var(--color-ink)] text-[var(--color-paper-card)]' : 'text-[var(--color-ink)]'
+                  }`}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div
             className="flex rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-0.5 text-xs"
             role="group"
             aria-label="Task view mode"
           >
+            <button
+              type="button"
+              onClick={() => setViewMode('board')}
+              className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 font-medium ${
+                viewMode === 'board' ? 'bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold' : ''
+              }`}
+            >
+              <Columns size={14} weight="regular" />
+              <span>Kanban</span>
+            </button>
             <button
               type="button"
               onClick={() => setViewMode('list')}
@@ -683,16 +744,6 @@ export function TasksPage() {
             >
               <ListBullets size={14} weight="regular" />
               <span>List</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('board')}
-              className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 font-medium ${
-                viewMode === 'board' ? 'bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold' : ''
-              }`}
-            >
-              <Columns size={14} weight="regular" />
-              <span>Board</span>
             </button>
             <button
               type="button"
@@ -708,8 +759,81 @@ export function TasksPage() {
         </div>
       </div>
 
-      {/* Empty state */}
-      {visibleTasks.length === 0 ? (
+      {/* Board (Kanban) renders columns even when empty; List & Week show doodle empty state */}
+      {viewMode === 'board' ? (
+        (() => {
+          const todoItems = visibleTasks.filter((t) => t.status === 'pending' || t.status === 'missed');
+          const doingItems = visibleTasks.filter((t) => t.status === 'in_progress');
+          const doneItems = visibleTasks.filter((t) => t.status === 'completed');
+          const sumMins = (arr: TaskItem[]) => arr.reduce((acc, t) => acc + t.estimated_minutes, 0);
+          const colMap: Record<string, TaskItem[]> = {
+            pending: todoItems,
+            in_progress: doingItems,
+            completed: doneItems,
+          };
+
+          return (
+            <KanbanBoard
+              desktopColsClass="lg:grid-cols-3"
+              onDropCard={(colKey, e) => handleDropOnStatus(colKey as TaskStatus, e)}
+              columns={[
+                {
+                  key: 'pending',
+                  label: 'To Do',
+                  subtitle: 'Queued & upcoming',
+                  count: todoItems.length,
+                  metaText: `${sumMins(todoItems)}m`,
+                },
+                {
+                  key: 'in_progress',
+                  label: 'Doing',
+                  subtitle: 'Focus now (WIP max 2)',
+                  wipLimit: 2,
+                  count: doingItems.length,
+                  metaText: `${sumMins(doingItems)}m`,
+                  accent: 'highlighter',
+                },
+                {
+                  key: 'completed',
+                  label: 'Done',
+                  subtitle: 'Finished',
+                  count: doneItems.length,
+                  metaText: `${sumMins(doneItems)}m`,
+                  accent: 'green',
+                },
+              ]}
+              renderColumn={(colKey) => {
+                const items = colMap[colKey] ?? [];
+                if (items.length === 0) {
+                  return (
+                    <p className="py-6 text-center text-sm text-[var(--color-ink-muted)]">
+                      {colKey === 'pending'
+                        ? "Nothing queued. Ask iduppu azhagi in Chat or add what's worrying you first."
+                        : colKey === 'in_progress'
+                          ? 'Pull 1–2 tasks here when starting work.'
+                          : 'Finished tasks move here.'}
+                    </p>
+                  );
+                }
+                return items.map((task) => (
+                  <TaskSlipCard
+                    key={task.id}
+                    task={task}
+                    compact
+                    showKanbanStageActions
+                    busy={busyIds.includes(task.id)}
+                    onToggleComplete={handleToggleComplete}
+                    onUpdateStatus={handleUpdateStatus}
+                    onReschedule={handleReschedule}
+                    onDelete={handleDelete}
+                    onDragStart={setDragTaskId}
+                  />
+                ));
+              }}
+            />
+          );
+        })()
+      ) : visibleTasks.length === 0 ? (
         <PaperCard padding="lg" className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
           <PencilDoodle className="h-24 w-24 shrink-0" />
           <div className="flex-1">
@@ -737,47 +861,6 @@ export function TasksPage() {
               onDelete={handleDelete}
               onDragStart={setDragTaskId}
             />
-          ))}
-        </div>
-      ) : viewMode === 'board' ? (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {([
-            { key: 'pending', label: 'Pending / Queued', items: visibleTasks.filter((t) => t.status === 'pending' || t.status === 'missed') },
-            { key: 'in_progress', label: 'In Progress', items: visibleTasks.filter((t) => t.status === 'in_progress') },
-            { key: 'completed', label: 'Completed', items: visibleTasks.filter((t) => t.status === 'completed') },
-          ] as const).map((col) => (
-            <div
-              key={col.key}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => handleDropOnStatus(col.key, e)}
-              className="flex min-h-[260px] flex-col gap-3 rounded-[6px] border-[1.5px] border-dashed border-[var(--color-ink)] bg-[var(--color-paper-muted)]/60 p-3"
-            >
-              <div className="flex items-center justify-between border-b border-[var(--color-border-hairline)] pb-2">
-                <h2 className="text-base font-bold">{col.label}</h2>
-                <span className="tabular-nums text-xs font-semibold text-[var(--color-ink-muted)]">
-                  {col.items.length}
-                </span>
-              </div>
-              {col.items.length === 0 ? (
-                <p className="py-6 text-center text-sm text-[var(--color-ink-muted)]">
-                  Drag a card here or change its status.
-                </p>
-              ) : (
-                col.items.map((task) => (
-                  <TaskSlipCard
-                    key={task.id}
-                    task={task}
-                    compact
-                    busy={busyIds.includes(task.id)}
-                    onToggleComplete={handleToggleComplete}
-                    onUpdateStatus={handleUpdateStatus}
-                    onReschedule={handleReschedule}
-                    onDelete={handleDelete}
-                    onDragStart={setDragTaskId}
-                  />
-                ))
-              )}
-            </div>
           ))}
         </div>
       ) : (

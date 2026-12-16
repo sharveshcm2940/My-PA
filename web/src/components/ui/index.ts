@@ -13,6 +13,7 @@ export {
   HighlighterMark,
   MarginNote,
 } from './NotebookAnnotations';
+export { KanbanBoard, type KanbanColumnDef } from './KanbanBoard';
 export { PaperCard } from './PaperCard';
 export { PenCheckbox } from './PenCheckbox';
 export { SkeletonCard } from './SkeletonCard';
