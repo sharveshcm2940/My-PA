@@ -10,7 +10,7 @@ declare let self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<{ url: string; revision: string | null }>;
 };
 
-const API_READS_CACHE = 'sensei-api-reads-v2';
+const API_READS_CACHE = 'sensei-api-reads-v3';
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST || []);
@@ -18,7 +18,11 @@ precacheAndRoute(self.__WB_MANIFEST || []);
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k === 'sensei-api-reads').map((k) => caches.delete(k))),
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith('sensei-api-reads') && k !== API_READS_CACHE)
+          .map((k) => caches.delete(k)),
+      ),
     ),
   );
 });

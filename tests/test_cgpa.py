@@ -168,3 +168,48 @@ def test_academics_api_end_to_end(client: TestClient) -> None:
     )
     assert target_resp.status_code == 200
     assert target_resp.json()["required_sgpa"] == 8.42
+
+
+def test_three_decimal_sgpa_and_official_cgpa_math(client: TestClient) -> None:
+    """3-decimal SGPAs (7.403, 7.223) must not truncate to 2 decimals, and official user CGPA (7.103) must drive target math."""
+    csrf = client.get("/auth/csrf").json()["csrf_token"]
+    client.post(
+        "/auth/signup",
+        json={"email": "svce@example.com", "name": "Sharvesh", "password": "StrongPassword!1"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    csrf = client.cookies.get("sensei_csrf", csrf)
+    client.patch(
+        "/settings",
+        json={"current_cgpa": 7.103, "target_cgpa": 7.5},
+        headers={"X-CSRF-Token": csrf},
+    )
+    for sem, cr, sgpa in [
+        (1, 23.5, 6.76),
+        (2, 23.0, 7.04),
+        (3, 20.5, 7.07),
+        (4, 22.0, 7.403),
+        (5, 23.0, 7.223),
+    ]:
+        assert client.post(
+            "/academics/semesters",
+            json={"semester": sem, "total_credits": cr, "sgpa": sgpa, "status": "completed"},
+        ).status_code == 201
+    client.post(
+        "/academics/courses",
+        json={"code": "IT22601", "name": "ML", "credits": 20.0, "semester": 6},
+    )
+
+    cgpa = client.get("/academics/cgpa").json()
+    assert cgpa["recorded_cgpa_3dp"] == 7.096
+    assert cgpa["official_cgpa"] == 7.103
+    by_sem = {s["semester"]: s["sgpa"] for s in cgpa["semesters"]}
+    assert by_sem[4] == 7.403
+    assert by_sem[5] == 7.223
+
+    calc = client.post(
+        "/academics/cgpa/endsem-targets",
+        json={"semester": 6, "target_cgpa": 7.5},
+    ).json()
+    assert calc["target_sgpa"] == 9.72
+    assert "7.103 official CGPA" in calc["working"][0]

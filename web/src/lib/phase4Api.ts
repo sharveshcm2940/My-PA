@@ -86,6 +86,8 @@ export interface SemesterBreakdown {
 
 export interface CGPASummary {
   recorded_cgpa: number | null;
+  recorded_cgpa_3dp?: number | null;
+  official_cgpa?: number | null;
   projected_cgpa: number | null;
   completed_credits: number;
   projected_total_credits: number;

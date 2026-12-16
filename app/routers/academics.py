@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.exceptions import ValidationDomainError
+from app.routers.auth import get_optional_current_user
 from app.schemas.academics import (
     AssessmentCreate,
     AssessmentRead,
@@ -192,23 +193,39 @@ def delete_assessment(assessment_id: int, db: sqlite3.Connection = Depends(get_d
 
 
 @router.get("/cgpa", response_model=CGPASummary)
-def get_cgpa_summary(db: sqlite3.Connection = Depends(get_db)) -> CGPASummary:
-    return academics_service.get_cgpa_summary_from_db(db)
+def get_cgpa_summary(
+    db: sqlite3.Connection = Depends(get_db),
+    current_user: sqlite3.Row | None = Depends(get_optional_current_user),
+) -> CGPASummary:
+    official_cgpa = (
+        float(current_user["current_cgpa"])
+        if current_user is not None and current_user["current_cgpa"] is not None
+        else None
+    )
+    return academics_service.get_cgpa_summary_from_db(db, official_cgpa=official_cgpa)
 
 
 @router.post("/cgpa/target-sgpa", response_model=TargetSGPAResponse)
 def compute_target_sgpa(
-    payload: TargetSGPARequest, db: sqlite3.Connection = Depends(get_db)
+    payload: TargetSGPARequest,
+    db: sqlite3.Connection = Depends(get_db),
+    current_user: sqlite3.Row | None = Depends(get_optional_current_user),
 ) -> TargetSGPAResponse:
+    official_cgpa = (
+        float(current_user["current_cgpa"])
+        if current_user is not None and current_user["current_cgpa"] is not None
+        else None
+    )
     current_cgpa = payload.current_cgpa
     completed_credits = payload.completed_credits
     if current_cgpa is None or completed_credits is None:
-        summary = academics_service.get_cgpa_summary_from_db(db)
-        if summary.recorded_cgpa is None or summary.completed_credits <= 0:
+        summary = academics_service.get_cgpa_summary_from_db(db, official_cgpa=official_cgpa)
+        resolved_cgpa = summary.official_cgpa if summary.official_cgpa is not None else summary.recorded_cgpa
+        if resolved_cgpa is None or summary.completed_credits <= 0:
             raise ValidationDomainError(
                 "Provide current_cgpa and completed_credits or record completed semesters first."
             )
-        current_cgpa = current_cgpa if current_cgpa is not None else summary.recorded_cgpa
+        current_cgpa = current_cgpa if current_cgpa is not None else resolved_cgpa
         completed_credits = (
             completed_credits if completed_credits is not None else summary.completed_credits
         )
@@ -223,9 +240,16 @@ def compute_target_sgpa(
 
 @router.post("/cgpa/endsem-targets", response_model=EndSemTargetsResponse)
 def compute_endsem_targets(
-    payload: EndSemTargetsRequest, db: sqlite3.Connection = Depends(get_db)
+    payload: EndSemTargetsRequest,
+    db: sqlite3.Connection = Depends(get_db),
+    current_user: sqlite3.Row | None = Depends(get_optional_current_user),
 ) -> EndSemTargetsResponse:
-    return academics_service.compute_endsem_targets(db, payload)
+    official_cgpa = (
+        float(current_user["current_cgpa"])
+        if current_user is not None and current_user["current_cgpa"] is not None
+        else None
+    )
+    return academics_service.compute_endsem_targets(db, payload, official_cgpa=official_cgpa)
 
 
 @router.post("/teach/start", response_model=TeachingSessionRead, status_code=status.HTTP_201_CREATED)

@@ -32,7 +32,12 @@ import {
   type GradingBand,
 } from '../lib/phase4Api';
 
-const MARKS_CACHE_KEY = 'sensei_marks_cache_v2';
+const MARKS_CACHE_KEY = 'sensei_marks_cache_v3';
+
+function formatGpaValue(val: number): string {
+  const fixed3 = val.toFixed(3);
+  return fixed3.endsWith('0') ? val.toFixed(2) : fixed3;
+}
 
 const SVCE_R2022_SCALE: GradingBand[] = [
   { min_percentage: 91, grade_point: 10, letter_grade: 'O' },
@@ -170,7 +175,7 @@ function SgpaLineChart({
               fontWeight="700"
               className="tabular-nums"
             >
-              {s.sgpa.toFixed(2)}
+              {formatGpaValue(s.sgpa)}
             </text>
             <text
               x={cx}
@@ -634,17 +639,32 @@ export function MarksPage() {
               <div className="rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3">
                 <span className="text-xs text-[var(--color-ink-muted)]">Recorded CGPA</span>
                 <p className="tabular-nums mt-1 font-heading text-3xl font-bold">
-                  {summary?.recorded_cgpa !== null && summary?.recorded_cgpa !== undefined
-                    ? summary.recorded_cgpa.toFixed(2)
-                    : '—'}
+                  {summary?.official_cgpa !== null && summary?.official_cgpa !== undefined
+                    ? formatGpaValue(summary.official_cgpa)
+                    : summary?.recorded_cgpa_3dp !== null && summary?.recorded_cgpa_3dp !== undefined
+                      ? formatGpaValue(summary.recorded_cgpa_3dp)
+                      : summary?.recorded_cgpa !== null && summary?.recorded_cgpa !== undefined
+                        ? formatGpaValue(summary.recorded_cgpa)
+                        : '—'}
                 </p>
+                {summary?.official_cgpa !== null &&
+                  summary?.official_cgpa !== undefined &&
+                  summary?.recorded_cgpa_3dp !== null &&
+                  summary?.recorded_cgpa_3dp !== undefined &&
+                  Math.abs(summary.official_cgpa - summary.recorded_cgpa_3dp) > 0.001 && (
+                    <span className="tabular-nums mt-0.5 block text-[11px] text-[var(--color-ink-muted)]">
+                      From SGPAs: {formatGpaValue(summary.recorded_cgpa_3dp)}
+                    </span>
+                  )}
               </div>
               <div className="rounded-[6px] border border-[var(--color-ink)] bg-[var(--color-highlighter)]/25 p-3">
                 <span className="text-xs text-[var(--color-ink-muted)]">Projected CGPA</span>
                 <p className="tabular-nums mt-1 font-heading text-3xl font-bold">
                   {summary?.projected_cgpa !== null && summary?.projected_cgpa !== undefined
-                    ? summary.projected_cgpa.toFixed(2)
-                    : '—'}
+                    ? formatGpaValue(summary.projected_cgpa)
+                    : summary?.official_cgpa !== null && summary?.official_cgpa !== undefined
+                      ? formatGpaValue(summary.official_cgpa)
+                      : '—'}
                 </p>
               </div>
             </div>

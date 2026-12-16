@@ -135,6 +135,8 @@ class SemesterBreakdown(BaseModel):
 
 class CGPASummary(BaseModel):
     recorded_cgpa: float | None
+    recorded_cgpa_3dp: float | None = None
+    official_cgpa: float | None = None
     projected_cgpa: float | None
     completed_credits: float
     projected_total_credits: float

@@ -108,7 +108,12 @@ def _build_context_sections(
         sections.append(("PROFILE", 0, "[STUDENT PROFILE]\n" + "\n".join(profile_bits)))
 
     # 1. Academics: deterministic totals + bulletized courses/marks/exams
-    cgpa_summary = academics_service.get_cgpa_summary_from_db(conn)
+    official_user_cgpa = (
+        float(profile_row["current_cgpa"])
+        if profile_row is not None and profile_row["current_cgpa"] is not None
+        else None
+    )
+    cgpa_summary = academics_service.get_cgpa_summary_from_db(conn, official_cgpa=official_user_cgpa)
     sem_records = academics_service.list_semester_records(conn)
     courses = academics_service.list_courses(conn)
     upcoming_assessments = conn.execute(
@@ -136,7 +141,11 @@ def _build_context_sections(
     if active_credits_total == 0.0 and courses:
         active_credits_total = round(sum(float(c.credits) for c in courses), 2)
 
-    recorded_cgpa = cgpa_summary.recorded_cgpa
+    recorded_cgpa = (
+        cgpa_summary.official_cgpa
+        if cgpa_summary.official_cgpa is not None
+        else (cgpa_summary.recorded_cgpa_3dp if cgpa_summary.recorded_cgpa_3dp is not None else cgpa_summary.recorded_cgpa)
+    )
     completed_credits = float(cgpa_summary.completed_credits)
 
     sem_groups: dict[int, list] = {}

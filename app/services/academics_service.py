@@ -184,11 +184,23 @@ def compute_weighted_sgpa(course_points: Sequence[tuple[float, float]]) -> tuple
     return round(total_points / total_credits, 4), round(total_credits, 2)
 
 
+def _format_gpa(value: float) -> str:
+    txt = f"{value:.3f}".rstrip("0")
+    if txt.endswith("."):
+        return f"{value:.2f}"
+    parts = txt.split(".")
+    if len(parts) == 2 and len(parts[1]) < 2:
+        return f"{value:.2f}"
+    return txt
+
+
 def compute_cgpa_summary(
     semester_records: Sequence[Mapping[str, object]],
     courses: Sequence[Mapping[str, object]],
     assessments_by_course: Mapping[int, Sequence[Mapping[str, object]]],
     bands: Sequence[GradingBand] | None = None,
+    *,
+    official_cgpa: float | None = None,
 ) -> CGPASummary:
     """Compute recorded and projected CGPA across semester records and courses without double-counting."""
     recorded_points = 0.0
@@ -214,7 +226,7 @@ def compute_cgpa_summary(
             SemesterBreakdown(
                 semester=sem,
                 credits=round(credits, 2),
-                sgpa=round(sgpa, 2),
+                sgpa=round(sgpa, 3),
                 source="semester_record",
             )
         )
@@ -307,11 +319,22 @@ def compute_cgpa_summary(
                 projected_credits += credits
 
     recorded_cgpa = _round_half_up(recorded_points / recorded_credits, 2) if recorded_credits > 0 else None
+    recorded_cgpa_3dp = _round_half_up(recorded_points / recorded_credits, 3) if recorded_credits > 0 else None
     projected_cgpa = _round_half_up(projected_points / projected_credits, 2) if projected_credits > 0 else None
     breakdowns.sort(key=lambda item: item.semester)
 
+    resolved_official = (
+        round(float(official_cgpa), 3)
+        if official_cgpa is not None
+        and recorded_cgpa_3dp is not None
+        and abs(float(official_cgpa) - recorded_cgpa_3dp) <= 0.05
+        else None
+    )
+
     return CGPASummary(
         recorded_cgpa=recorded_cgpa,
+        recorded_cgpa_3dp=recorded_cgpa_3dp,
+        official_cgpa=resolved_official,
         projected_cgpa=projected_cgpa,
         completed_credits=_round_half_up(recorded_credits, 2),
         projected_total_credits=_round_half_up(projected_credits, 2),
@@ -352,6 +375,8 @@ def calculate_required_sgpa(
 def compute_endsem_targets(
     conn: sqlite3.Connection,
     payload: EndSemTargetsRequest,
+    *,
+    official_cgpa: float | None = None,
 ) -> EndSemTargetsResponse:
     """Calculate exact end-semester marks needed per course to reach target SGPA or CGPA, showing full working."""
     bands = sorted(get_grading_scale(conn), key=lambda b: b.grade_point)  # ascending by GP
@@ -367,7 +392,7 @@ def compute_endsem_targets(
 
     target_sgpa = payload.target_sgpa
     if payload.target_cgpa is not None:
-        prior_summary = get_cgpa_summary_from_db(conn)
+        prior_summary = get_cgpa_summary_from_db(conn, official_cgpa=official_cgpa)
         # Exclude target semester from prior baseline if already present
         prior_points = 0.0
         prior_credits = 0.0
@@ -379,13 +404,21 @@ def compute_endsem_targets(
             raise ValidationDomainError(
                 f"Cannot compute target_cgpa for semester {payload.semester} without completed prior semester records."
             )
-        prior_cgpa = prior_points / prior_credits
+        weighted_prior_cgpa = prior_points / prior_credits
+        if official_cgpa is not None and abs(float(official_cgpa) - weighted_prior_cgpa) <= 0.05:
+            prior_cgpa = float(official_cgpa)
+            prior_points = prior_cgpa * prior_credits
+            cgpa_label = f"{_format_gpa(prior_cgpa)} official CGPA"
+        else:
+            prior_cgpa = weighted_prior_cgpa
+            cgpa_label = f"{_format_gpa(prior_cgpa)} CGPA"
+
         total_credits_after = prior_credits + sem_credits
         needed_total_points = payload.target_cgpa * total_credits_after
         needed_sem_points = needed_total_points - prior_points
         cgpa_req_sgpa = needed_sem_points / sem_credits
         working_steps.append(
-            f"CGPA math: Prior {prior_credits:.2f} credits at {prior_cgpa:.2f} CGPA = {prior_points:.2f} grade points. "
+            f"CGPA math: Prior {prior_credits:.2f} credits at {cgpa_label} = {prior_points:.2f} grade points. "
             f"Target {payload.target_cgpa:.2f} across {total_credits_after:.2f} credits needs {needed_total_points:.2f} points "
             f"-> remaining {needed_sem_points:.2f} points / {sem_credits:.2f} Sem {payload.semester} credits "
             f"= required SGPA {cgpa_req_sgpa:.2f}."
@@ -1267,7 +1300,11 @@ def delete_assessment(conn: sqlite3.Connection, assessment_id: int) -> None:
         raise NotFoundError(f"Assessment {assessment_id} not found.")
 
 
-def get_cgpa_summary_from_db(conn: sqlite3.Connection) -> CGPASummary:
+def get_cgpa_summary_from_db(
+    conn: sqlite3.Connection,
+    *,
+    official_cgpa: float | None = None,
+) -> CGPASummary:
     sem_records = conn.execute("SELECT * FROM semester_records ORDER BY semester ASC").fetchall()
     courses = conn.execute("SELECT * FROM courses ORDER BY semester ASC, code ASC").fetchall()
     assessments = conn.execute("SELECT * FROM assessments").fetchall()
@@ -1275,7 +1312,13 @@ def get_cgpa_summary_from_db(conn: sqlite3.Connection) -> CGPASummary:
     by_course: dict[int, list[sqlite3.Row]] = defaultdict(list)
     for item in assessments:
         by_course[int(item["course_id"])].append(item)
-    return compute_cgpa_summary(sem_records, courses, by_course, bands=bands)
+    return compute_cgpa_summary(
+        sem_records,
+        courses,
+        by_course,
+        bands=bands,
+        official_cgpa=official_cgpa,
+    )
 
 
 def create_study_session(conn: sqlite3.Connection, payload: StudySessionCreate) -> StudySessionRead:
