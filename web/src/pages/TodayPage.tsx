@@ -7,7 +7,6 @@ import {
   Clock,
   Fire,
   MoonStars,
-  Plus,
   Ticket,
   Trash,
   WarningCircle,
@@ -500,7 +499,9 @@ export function TodayPage() {
           )}
 
           <div className="border-t border-dashed border-[var(--color-border-hairline)] pt-2.5 text-xs text-[var(--color-ink-muted)]">
-            Focus: {plan?.placement_focus || '1 coding problem without AI'}
+            {plan?.placement_focus
+              ? `Focus: ${plan.placement_focus}`
+              : 'No focus auto-assigned. Ask iduppu azhagi in Chat when you want a drill.'}
           </div>
         </div>
       </div>
@@ -510,15 +511,15 @@ export function TodayPage() {
         <PaperCard padding="lg" className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
           <CoffeeCupDoodle className="h-24 w-24 shrink-0" />
           <div className="flex-1">
-            <h2 className="text-2xl">Nothing planned.</h2>
+            <h2 className="text-2xl">Nothing assigned yet.</h2>
             <p className="mt-1 text-[var(--color-ink-muted)]">
-              Nothing planned. What&apos;s worrying you most? Add that first.
+              Tell iduppu azhagi what tasks, study unit, or placement practice you want today.
             </p>
           </div>
-          <Link to="/tasks" className="no-underline">
+          <Link to="/chat" className="no-underline">
             <Button variant="highlighter">
-              <Plus size={16} weight="regular" />
-              <span>Add first task</span>
+              <ChatText size={16} weight="regular" />
+              <span>Ask iduppu azhagi</span>
             </Button>
           </Link>
         </PaperCard>

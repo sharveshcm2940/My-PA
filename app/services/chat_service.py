@@ -14,7 +14,13 @@ import httpx
 from app.config import Settings
 from app.exceptions import SenseiError
 from app.schemas.chat import ChatMessageRead, ChatRequest, ChatSessionRead
-from app.services import academics_service, memory_service, placement_service, scheduler_service
+from app.services import (
+    academics_service,
+    chat_actions,
+    memory_service,
+    placement_service,
+    scheduler_service,
+)
 from app.services.ollama_client import OllamaClient
 
 _INJECTION_PHRASES_RE = re.compile(
@@ -557,13 +563,27 @@ async def prepare_and_stream_chat(
     )
     retrieved_dicts = [m.model_dump() for m in retrieved]
 
+    ref_date = datetime.now(scheduler_service.get_tz(settings.timezone)).date()
+    assigned_actions = chat_actions.apply_chat_assignments(conn, payload.message, ref_date=ref_date)
+
     system_prompt = load_system_prompt(settings.system_prompt_path)
     sections = _build_context_sections(
         conn,
         retrieved_memories=retrieved_dicts,
         user_id=user_id,
         timezone_name=settings.timezone,
+        today=ref_date,
     )
+    if assigned_actions:
+        sections.insert(
+            1,
+            (
+                "ASSIGNED_ACTIONS",
+                0,
+                "[ASSIGNED JUST NOW BY THIS CHAT MESSAGE]\n"
+                + "\n".join(f"- [{a['kind']}] {a['summary']}" for a in assigned_actions),
+            ),
+        )
 
     if user_id is not None:
         history_rows = conn.execute(
@@ -599,7 +619,11 @@ async def prepare_and_stream_chat(
     )
 
     # Connect to Ollama before returning the StreamingResponse so connection errors return HTTP 503 JSON.
-    token_stream = await ollama_client.stream_chat(messages)
+    try:
+        token_stream = await ollama_client.stream_chat(messages)
+    except Exception:
+        conn.rollback()
+        raise
 
     conn.execute(
         "INSERT INTO chat_messages (user_id, session_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
@@ -608,6 +632,8 @@ async def prepare_and_stream_chat(
     conn.commit()
 
     async def _sse_stream() -> AsyncIterator[str]:
+        if assigned_actions:
+            yield f"data: {json.dumps({'type': 'actions', 'actions': assigned_actions})}\n\n"
         chunks: list[str] = []
         try:
             async for token in token_stream:
@@ -627,6 +653,7 @@ async def prepare_and_stream_chat(
         done_payload = {
             "type": "done",
             "session_id": payload.session_id,
+            "actions": assigned_actions,
             "retrieved_memories": [
                 {"id": m.id, "kind": m.kind, "title": m.title, "score": m.score} for m in retrieved
             ],

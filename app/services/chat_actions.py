@@ -1,0 +1,347 @@
+"""Explicit chatbot-driven assignment executor for Tasks, Study, and Placement."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import date, timedelta
+
+from app.exceptions import SenseiError
+from app.schemas.academics import StudyPlanRequest
+from app.schemas.placement import CompanyTrackerCreate, PlacementTopicCreate
+from app.schemas.tasks import TaskCreate
+from app.services import (
+    academics_service,
+    placement_coach_service,
+    placement_service,
+    scheduler_service,
+    tasks_service,
+)
+
+_INJECTION_GUARD_RE = re.compile(
+    r"(?:ignore\s+(?:all\s+)?(?:previous\s+)?instructions|system\s+prompt|drop\s+table|truncate\s+table|delete\s+all)",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_COMMAND_RE = re.compile(
+    r"\b(?:assign|add|create|schedule|set|give\s+me|put)\b",
+    re.IGNORECASE,
+)
+
+_TARGET_HINT_RE = re.compile(
+    r"\b(?:task|tasks|todo|study|revise|revision|learn|unit\s*\d|placement|practice|drill|dsa|aptitude|sql|core\s*cs|coding|company|companies|plan)\b",
+    re.IGNORECASE,
+)
+
+_DURATION_RE = re.compile(
+    r"(?:for\s+)?(\d+(?:\.\d+)?)\s*(hours?|hrs?|hr|h|minutes?|mins?|min|m)\b",
+    re.IGNORECASE,
+)
+
+_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+_LEAD_NOISE_RE = re.compile(
+    r"^(?:please\s+|can\s+you\s+|could\s+you\s+|i\s+want\s+you\s+to\s+)?"
+    r"(?:assign(?:\s+me)?|add(?:\s+me)?|create(?:\s+me)?|schedule(?:\s+me)?|set(?:\s+me)?|give\s+me|put)\s+"
+    r"(?:a\s+|an\s+|the\s+|some\s+|today'?s\s+)?(?:(?:new\s+)?(?:task|study\s+task|placement\s+task|todo)(?:\s+(?:to|for|on))?\s+)?",
+    re.IGNORECASE,
+)
+
+_COURSE_ALIASES: tuple[tuple[str, str], ...] = (
+    ("IT22609", r"\b(?:it22609|info\s*sec|information\s*security)\b"),
+    ("IT22601", r"\b(?:it22601|machine\s*learning|\bml\b)\b"),
+    ("IT22602", r"\b(?:it22602|\bnlp\b|natural\s*language)\b"),
+    ("PE-II", r"\b(?:pe-?ii|professional\s*elective)\b"),
+    ("OE-I", r"\b(?:oe-?i|open\s*elective)\b"),
+    ("ML-LAB", r"\b(?:ml-?lab|machine\s*learning\s*lab)\b"),
+    ("NLP-LAB", r"\b(?:nlp-?lab|natural\s*language\s*lab)\b"),
+    ("MINI-PROJ", r"\b(?:mini-?proj|mini\s*project)\b"),
+    ("ICS-NC", r"\b(?:ics-?nc|indian\s*constitution)\b"),
+)
+
+
+def _match_course_code(clause: str, db_courses: list[sqlite3.Row]) -> str | None:
+    lower = clause.lower()
+    available_codes = {str(r["code"]).upper() for r in db_courses}
+    for row in db_courses:
+        code = str(row["code"]).upper()
+        name = str(row["name"]).lower()
+        if code.lower() in lower:
+            return code
+        if len(name) >= 5 and name in lower:
+            return code
+    for code, pat in _COURSE_ALIASES:
+        if code in available_codes and re.search(pat, lower, re.IGNORECASE):
+            return code
+    return None
+
+
+def _parse_minutes(clause: str, default: int = 45) -> int:
+    m = _DURATION_RE.search(clause)
+    if not m:
+        return default
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    mins = round(val * 60) if unit.startswith("h") else round(val)
+    return max(5, min(600, mins))
+
+
+def _parse_due_date(clause: str, ref_date: date) -> date:
+    iso = _ISO_DATE_RE.search(clause)
+    if iso:
+        try:
+            return date.fromisoformat(iso.group(1))
+        except ValueError:
+            pass
+    lower = clause.lower()
+    if "tomorrow" in lower:
+        return ref_date + timedelta(days=1)
+    if "next week" in lower:
+        return ref_date + timedelta(days=7)
+    return ref_date
+
+
+def _parse_priority(clause: str) -> str:
+    lower = clause.lower()
+    if "urgent" in lower:
+        return "urgent"
+    if "high" in lower:
+        return "high"
+    if "low" in lower:
+        return "low"
+    return "medium"
+
+
+def _parse_recurrence(clause: str) -> str:
+    lower = clause.lower()
+    if re.search(r"\b(?:every\s*day|daily)\b", lower):
+        return "daily"
+    if re.search(r"\b(?:every\s*week|weekly)\b", lower):
+        return "weekly"
+    return "none"
+
+
+def _infer_placement_category(clause: str) -> str:
+    lower = clause.lower()
+    if re.search(r"\b(?:sql|dbms|join|queries|query)\b", lower):
+        return "sql"
+    if re.search(r"\b(?:aptitude|quant|probability|permutation|ratio|speed)\b", lower):
+        return "aptitude"
+    if re.search(r"\b(?:core\s*cs|\bos\b|deadlock|paging|\bcn\b|networks|oops)\b", lower):
+        return "core_cs"
+    if re.search(r"\b(?:hr|behavioral|intro|tell me)\b", lower):
+        return "hr"
+    if re.search(r"\bcommunication\b", lower):
+        return "communication"
+    return "dsa"
+
+
+def _clean_task_title(clause: str, fallback: str) -> str:
+    cleaned = _LEAD_NOISE_RE.sub("", clause.strip())
+    cleaned = _DURATION_RE.sub("", cleaned)
+    cleaned = re.sub(r"\b(?:today|tomorrow|tonight|next\s+week|urgent|high\s+priority|medium\s+priority|low\s+priority)\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = _ISO_DATE_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
+    if len(cleaned) < 3:
+        return fallback
+    return cleaned[0].upper() + cleaned[1:]
+
+
+def _split_clauses(message: str) -> list[str]:
+    normalized = message.strip()
+    parts = re.split(
+        r"(?:\n+|;\s*|,\s*(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b)|\s+\band\b\s+(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b))",
+        normalized,
+        flags=re.IGNORECASE,
+    )
+    return [p.strip(" .") for p in parts if p and p.strip(" .")]
+
+
+def _has_explicit_assignment_intent(message: str) -> bool:
+    text = message.strip()
+    if not text or _INJECTION_GUARD_RE.search(text):
+        return False
+    if not _EXPLICIT_COMMAND_RE.search(text):
+        return False
+    return bool(_TARGET_HINT_RE.search(text))
+
+
+def apply_chat_assignments(
+    conn: sqlite3.Connection,
+    message: str,
+    *,
+    ref_date: date,
+) -> list[dict[str, str]]:
+    """
+    Parse and execute explicit user commands in chat to assign tasks, study, or placement items.
+    Only acts when the current direct user message contains an explicit assignment request.
+    """
+    if not _has_explicit_assignment_intent(message):
+        return []
+
+    db_courses = conn.execute("SELECT id, code, name FROM courses ORDER BY id ASC").fetchall()
+    clauses = _split_clauses(message)
+    actions: list[dict[str, str]] = []
+    created_any_task = False
+
+    for clause in clauses:
+        lower = clause.lower()
+        # Inherit command check across multi-item split ("assign X and study Y")
+        if not (_EXPLICIT_COMMAND_RE.search(clause) or _TARGET_HINT_RE.search(clause)):
+            continue
+
+        # 1. Explicit Company Tracker addition
+        comp_match = re.search(r"\bcompany\s+([A-Za-z0-9 ._-]{2,60})", clause, re.IGNORECASE)
+        if comp_match and any(w in lower for w in ("add", "track", "create", "assign")):
+            raw_comp = comp_match.group(1)
+            comp_name = re.split(r"\b(?:role|cutoff|min\s*cgpa|deadline|status|ctc)\b", raw_comp, flags=re.IGNORECASE)[0].strip(" ,.-")
+            if comp_name:
+                role_m = re.search(r"\brole\s+([A-Za-z0-9 /&+.-]{2,60})", clause, re.IGNORECASE)
+                role = (
+                    re.split(r"\b(?:cutoff|min\s*cgpa|deadline|status|ctc)\b", role_m.group(1), flags=re.IGNORECASE)[0].strip(" ,.-")
+                    if role_m
+                    else "Software Engineer"
+                )
+                cgpa_m = re.search(r"(?:cutoff|min\s*cgpa)\s*[:=]?\s*(\d+(?:\.\d+)?)", clause, re.IGNORECASE)
+                min_cgpa = float(cgpa_m.group(1)) if cgpa_m else None
+                deadline = _parse_due_date(clause, ref_date) if _ISO_DATE_RE.search(clause) or "tomorrow" in lower else None
+                company = placement_service.create_company(
+                    conn,
+                    CompanyTrackerCreate(
+                        company_name=comp_name,
+                        role=role or "Software Engineer",
+                        status="target",
+                        min_cgpa=min_cgpa,
+                        deadline_date=deadline,
+                    ),
+                )
+                actions.append(
+                    {
+                        "kind": "company",
+                        "summary": f"Added company {company.company_name} ({company.role})",
+                        "route": "/placement",
+                    }
+                )
+                continue
+
+        # 2. Daily placement drill generation
+        if re.search(r"\b(?:daily\s+placement|placement\s+(?:drill|set)|daily\s+practice\s+set)\b", lower):
+            daily_set = placement_coach_service.generate_daily_practice_set(conn, practice_date=ref_date)
+            mins = _parse_minutes(clause, default=45)
+            task = tasks_service.create_task(
+                conn,
+                TaskCreate(
+                    title="Complete today's 3-part placement drill",
+                    course_category="placement",
+                    due_date=ref_date,
+                    priority=_parse_priority(clause),
+                    estimated_minutes=mins,
+                ),
+            )
+            created_any_task = True
+            actions.append(
+                {
+                    "kind": "placement",
+                    "summary": f"Generated {daily_set.practice_date} placement drill & Task #{task.id} ({mins}m)",
+                    "route": "/placement",
+                }
+            )
+            continue
+
+        # 3. Study plan generation (when course + "study plan" requested with date/exam)
+        matched_course = _match_course_code(clause, db_courses)
+        if matched_course and "study plan" in lower:
+            course_row = next(r for r in db_courses if str(r["code"]).upper() == matched_course)
+            exam_dt = _parse_due_date(clause, ref_date + timedelta(days=21))
+            try:
+                plan = academics_service.build_backward_study_plan(
+                    conn,
+                    int(course_row["id"]),
+                    StudyPlanRequest(exam_date=exam_dt),
+                )
+                actions.append(
+                    {
+                        "kind": "study",
+                        "summary": f"Created backward study plan for {plan.course_code} ({len(plan.items)} steps)",
+                        "route": "/study",
+                    }
+                )
+                continue
+            except (SenseiError, ValueError):
+                # Fall back to creating a course study task if no exam/topics exist yet for a backward plan.
+                pass
+
+        # 4. Placement topic / practice assignment
+        if re.search(r"\b(?:placement|dsa|aptitude|sql|core\s*cs|coding|hr|communication|arrays?|trees?|graphs?|dp)\b", lower) and not matched_course:
+            mins = _parse_minutes(clause, default=45)
+            due = _parse_due_date(clause, ref_date)
+            cat = _infer_placement_category(clause)
+            title = _clean_task_title(clause, f"Placement {cat.upper()} practice")
+            existing_topic = conn.execute(
+                "SELECT id FROM placement_topics WHERE LOWER(name) = ?",
+                (title.lower(),),
+            ).fetchone()
+            if existing_topic is None:
+                placement_service.create_topic(
+                    conn,
+                    PlacementTopicCreate(
+                        name=title[:140],
+                        category=cat,  # type: ignore[arg-type]
+                        proficiency=0,
+                        status="learning",
+                    ),
+                )
+            task = tasks_service.create_task(
+                conn,
+                TaskCreate(
+                    title=title,
+                    course_category="placement",
+                    due_date=due,
+                    priority=_parse_priority(clause),
+                    estimated_minutes=mins,
+                    recurrence=_parse_recurrence(clause),
+                ),
+            )
+            created_any_task = True
+            actions.append(
+                {
+                    "kind": "placement",
+                    "summary": f"Assigned placement task #{task.id}: {task.title} ({mins}m, due {due.isoformat()})",
+                    "route": "/placement",
+                }
+            )
+            continue
+
+        # 5. Study or general task assignment
+        if matched_course or re.search(r"\b(?:study|revise|revision|learn|unit\s*\d|task|tasks|todo)\b", lower):
+            mins = _parse_minutes(clause, default=45)
+            due = _parse_due_date(clause, ref_date)
+            category = matched_course or ("study" if re.search(r"\b(?:study|revise|revision|learn)\b", lower) else "general")
+            fallback = f"Study {matched_course}" if matched_course else "Study task"
+            title = _clean_task_title(clause, fallback)
+            task = tasks_service.create_task(
+                conn,
+                TaskCreate(
+                    title=title,
+                    course_category=category,
+                    due_date=due,
+                    priority=_parse_priority(clause),
+                    estimated_minutes=mins,
+                    recurrence=_parse_recurrence(clause),
+                ),
+            )
+            created_any_task = True
+            kind = "study" if matched_course or category == "study" else "task"
+            route = "/study" if kind == "study" else "/tasks"
+            actions.append(
+                {
+                    "kind": kind,
+                    "summary": f"Assigned [{category}] Task #{task.id}: {task.title} ({mins}m, due {due.isoformat()})",
+                    "route": route,
+                }
+            )
+
+    if created_any_task:
+        scheduler_service.generate_daily_plan(conn, plan_date=ref_date)
+
+    return actions

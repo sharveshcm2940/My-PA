@@ -124,6 +124,12 @@ export interface StreakRead {
   completed_this_week: number;
 }
 
+export interface ChatAssignedAction {
+  kind: string;
+  summary: string;
+  route: string;
+}
+
 export interface ChatMessageRead {
   id: number;
   session_id: string;
@@ -131,6 +137,7 @@ export interface ChatMessageRead {
   content: string;
   created_at: string;
   retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
+  assigned_actions?: ChatAssignedAction[];
 }
 
 export interface ChatSessionRead {
@@ -424,6 +431,7 @@ export async function streamSenseiChat(
   payload: { message: string; session_id: string; include_memory?: boolean },
   handlers: {
     onToken: (token: string) => void;
+    onActions?: (actions: ChatAssignedAction[]) => void;
     onDone?: (retrievedMemories: { id: number; kind: string; title: string; score: number }[]) => void;
     signal?: AbortSignal;
   },
@@ -499,13 +507,16 @@ export async function streamSenseiChat(
           const jsonStr = line.slice(5).trim();
           if (!jsonStr) continue;
           const evt = JSON.parse(jsonStr) as {
-            type: 'token' | 'done' | 'error';
+            type: 'token' | 'actions' | 'done' | 'error';
             content?: string;
             message?: string;
+            actions?: ChatAssignedAction[];
             retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
           };
           if (evt.type === 'token' && evt.content) {
             handlers.onToken(evt.content);
+          } else if (evt.type === 'actions' && evt.actions) {
+            handlers.onActions?.(evt.actions);
           } else if (evt.type === 'error') {
             throw new ApiError(evt.message || 'Ollama stream interrupted.', 503, 'stream_error');
           } else if (evt.type === 'done') {

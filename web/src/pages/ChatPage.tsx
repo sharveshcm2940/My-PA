@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowClockwise,
   Microphone,
@@ -23,6 +23,7 @@ import {
   getChatHistory,
   getChatSessions,
   getChatStatus,
+  notifyTasksChanged,
   streamSenseiChat,
   type ChatMessageRead,
   type ChatSessionRead,
@@ -31,12 +32,16 @@ import {
 
 const QUICK_CHIPS = [
   {
+    label: 'Assign study + DSA',
+    prompt: 'Assign me to study IT22609 Unit 1 for 45m today and assign placement DSA arrays practice for 45m today.',
+  },
+  {
     label: 'Plan my day',
     prompt: 'What should I do now? Check my tasks, deadlines, and upcoming exams and give me my next 1-3 actions.',
   },
   {
     label: 'Quiz me',
-    prompt: 'Pick one weak topic from my courses or placement roadmap, explain it simply with one example, then ask me 2 questions.',
+    prompt: 'Pick one topic from my syllabus or placement focus, explain it simply with one example, then ask me 2 questions.',
   },
   {
     label: "I'm stuck",
@@ -190,6 +195,16 @@ export function ChatPage() {
                   m.id === assistantPlaceholderId ? { ...m, content: m.content + token } : m,
                 ),
               );
+            },
+            onActions: (actions) => {
+              if (actions.length > 0) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantPlaceholderId ? { ...m, assigned_actions: actions } : m,
+                  ),
+                );
+                notifyTasksChanged();
+              }
             },
             onDone: (memories) => {
               setMessages((prev) =>
@@ -401,6 +416,20 @@ export function ChatPage() {
                       </div>
                     ) : (
                       <p className="mt-1 text-sm text-[var(--color-ink-muted)]">Writing reply...</p>
+                    )}
+
+                    {msg.assigned_actions && msg.assigned_actions.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {msg.assigned_actions.map((act, idx) => (
+                          <Link
+                            key={`${act.kind}-${idx}`}
+                            to={act.route}
+                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
+                          >
+                            <span>Saved: {act.summary}</span>
+                          </Link>
+                        ))}
+                      </div>
                     )}
 
                     {msg.retrieved_memories && msg.retrieved_memories.length > 0 && (

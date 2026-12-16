@@ -435,10 +435,10 @@ def generate_daily_plan(
         LIMIT 1
         """
     ).fetchone()
-    placement_focus = (
+    placement_focus: str | None = (
         f"Practice '{weak_topic['name']}' ({weak_topic['category']}, proficiency {weak_topic['proficiency']}%) without AI"
         if weak_topic
-        else "Solve 1 coding problem without AI and log it in placement practice"
+        else None
     )
 
     if must_do:
@@ -458,8 +458,18 @@ def generate_daily_plan(
             for idx, item in enumerate(should_do, start=1):
                 lines.append(f"{idx}. [{item.course_category}] {item.title} ({item.estimated_minutes}m) - {item.explanation}")
     else:
-        first_action = f"{placement_focus} for 10 minutes right now."
-        lines = [f"Today's Plan ({target_date.isoformat()}): No pending tasks. Focus: {placement_focus}."]
+        first_action = (
+            f"{placement_focus} for 10 minutes right now."
+            if placement_focus
+            else "Nothing assigned yet. Tell iduppu azhagi in Chat what to assign for today."
+        )
+        lines = [
+            (
+                f"Today's Plan ({target_date.isoformat()}): No pending tasks. Focus: {placement_focus}."
+                if placement_focus
+                else f"Today's Plan ({target_date.isoformat()}): No tasks assigned yet. Ask iduppu azhagi in Chat to assign tasks, study, or placement practice."
+            )
+        ]
 
     if overload.is_overloaded:
         lines.append(overload.message)
