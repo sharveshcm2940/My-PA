@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowClockwise,
   Microphone,
@@ -31,10 +31,10 @@ import {
 } from '../lib/sensei';
 
 const QUICK_CHIPS = [
-  {
-    label: 'Assign study + DSA',
-    prompt: 'Assign me to study IT22609 Unit 1 for 45m today and assign placement DSA arrays practice for 45m today.',
-  },
+  { label: "Today's tasks", prompt: 'What tasks do I have today?' },
+  { label: 'My CGPA', prompt: 'What is my current CGPA?' },
+  { label: 'Next exam', prompt: 'When is my next exam?' },
+  { label: 'Open marks', prompt: 'Open marks page' },
   {
     label: 'Plan my day',
     prompt: 'What should I do now? Check my tasks, deadlines, and upcoming exams and give me my next 1-3 actions.',
@@ -49,6 +49,69 @@ const QUICK_CHIPS = [
   },
 ] as const;
 
+interface ChatMessageRowProps {
+  msg: ChatMessageRead;
+  userInitials: string;
+  userName: string;
+}
+
+const ChatMessageRow = memo(function ChatMessageRow({ msg, userInitials, userName }: ChatMessageRowProps) {
+  const isAssistant = msg.role === 'assistant';
+  return (
+    <div
+      className={`flex items-start gap-3 border-l-2 pl-3 ${
+        isAssistant ? 'border-[var(--color-ink)]' : 'border-[var(--color-border-hairline)]'
+      }`}
+    >
+      <div
+        aria-hidden="true"
+        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] font-heading text-xs font-bold ${
+          isAssistant
+            ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+            : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)]'
+        }`}
+      >
+        {isAssistant ? 'IA' : userInitials}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-ink-muted)]">
+          <span>{isAssistant ? 'iduppu azhagi' : userName}</span>
+        </div>
+        <div className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-[var(--color-ink)]">
+          {msg.content}
+        </div>
+
+        {msg.assigned_actions && msg.assigned_actions.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {msg.assigned_actions.map((act, idx) => (
+              <Link
+                key={`${act.kind}-${idx}`}
+                to={act.route}
+                className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
+              >
+                <span>{act.kind === 'navigate' ? act.summary : `Saved: ${act.summary}`}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {msg.retrieved_memories && msg.retrieved_memories.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {msg.retrieved_memories.map((mem) => (
+              <span
+                key={mem.id}
+                className="rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-0.5 text-xs text-[var(--color-ink-muted)]"
+              >
+                Note: {mem.title || mem.kind}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
 interface SpeechRecognitionInstance {
   continuous: boolean;
   interimResults: boolean;
@@ -62,6 +125,7 @@ interface SpeechRecognitionInstance {
 
 export function ChatPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const defaultSessionId = useMemo(
@@ -78,13 +142,19 @@ export function ChatPage() {
   const [chatError, setChatError] = useState('');
   const [lastFailedPrompt, setLastFailedPrompt] = useState('');
   const [input, setInput] = useState('');
+  const [thinkHarder, setThinkHarder] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamingActions, setStreamingActions] = useState<ChatMessageRead['assigned_actions']>([]);
   const [listening, setListening] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const autoPromptSentRef = useRef(false);
+  const tokenBufferRef = useRef('');
+  const rafIdRef = useRef<number | null>(null);
+  const committedStreamRef = useRef({ text: '', actions: [] as NonNullable<ChatMessageRead['assigned_actions']> });
 
   const speechSupported = useMemo(() => {
     const win = window as unknown as {
@@ -142,7 +212,15 @@ export function ChatPage() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streaming]);
+  }, [messages.length, streaming]);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+      }
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (textToSend: string) => {
@@ -161,6 +239,10 @@ export function ChatPage() {
       setChatError('');
       setLastFailedPrompt('');
       setInput('');
+      tokenBufferRef.current = '';
+      committedStreamRef.current = { text: '', actions: [] };
+      setStreamingContent('');
+      setStreamingActions([]);
 
       const userMsg: ChatMessageRead = {
         id: Date.now(),
@@ -169,55 +251,98 @@ export function ChatPage() {
         content: trimmed,
         created_at: new Date().toISOString(),
       };
-      const assistantPlaceholderId = Date.now() + 1;
-      const assistantPlaceholder: ChatMessageRead = {
-        id: assistantPlaceholderId,
-        session_id: sessionId,
-        role: 'assistant',
-        content: '',
-        created_at: new Date().toISOString(),
-      };
 
-      setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+      setMessages((prev) => [...prev, userMsg]);
       setStreaming(true);
 
       const controller = new AbortController();
       abortRef.current = controller;
 
+      const flushTokens = () => {
+        rafIdRef.current = null;
+        if (!tokenBufferRef.current) return;
+        const delta = tokenBufferRef.current;
+        tokenBufferRef.current = '';
+        committedStreamRef.current.text += delta;
+        setStreamingContent(committedStreamRef.current.text);
+      };
+
       try {
         await streamSenseiChat(
-          { message: trimmed, session_id: sessionId, include_memory: true },
+          { message: trimmed, session_id: sessionId, include_memory: true, think_harder: thinkHarder },
           {
             signal: controller.signal,
             onToken: (token) => {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantPlaceholderId ? { ...m, content: m.content + token } : m,
-                ),
-              );
+              const isFirstToken = committedStreamRef.current.text.length === 0 && tokenBufferRef.current.length === 0;
+              tokenBufferRef.current += token;
+              if (isFirstToken) {
+                flushTokens();
+              } else if (rafIdRef.current === null) {
+                rafIdRef.current = requestAnimationFrame(flushTokens);
+              }
             },
             onActions: (actions) => {
               if (actions.length > 0) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantPlaceholderId ? { ...m, assigned_actions: actions } : m,
-                  ),
-                );
-                notifyTasksChanged();
+                committedStreamRef.current.actions = actions;
+                setStreamingActions(actions);
+                if (actions.some((a) => a.kind !== 'navigate')) {
+                  notifyTasksChanged();
+                }
               }
             },
             onDone: (memories) => {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantPlaceholderId ? { ...m, retrieved_memories: memories } : m,
-                ),
-              );
+              if (rafIdRef.current !== null) {
+                cancelAnimationFrame(rafIdRef.current);
+                rafIdRef.current = null;
+              }
+              flushTokens();
+              const finalText = committedStreamRef.current.text;
+              const finalActions = committedStreamRef.current.actions;
+              if (finalText.length > 0) {
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: Date.now() + 1,
+                    session_id: sessionId,
+                    role: 'assistant',
+                    content: finalText,
+                    created_at: new Date().toISOString(),
+                    assigned_actions: finalActions,
+                    retrieved_memories: memories,
+                  },
+                ]);
+              }
+              setStreamingContent('');
+              setStreamingActions([]);
+              const nav = finalActions.find((a) => a.kind === 'navigate');
+              if (nav?.route) {
+                window.setTimeout(() => navigate(nav.route), 250);
+              }
               getChatSessions().then(setSessions).catch(() => undefined);
             },
           },
         );
       } catch (err) {
-        setMessages((prev) => prev.filter((m) => m.id !== assistantPlaceholderId || m.content.length > 0));
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
+        flushTokens();
+        if (committedStreamRef.current.text.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              session_id: sessionId,
+              role: 'assistant',
+              content: committedStreamRef.current.text,
+              created_at: new Date().toISOString(),
+              assigned_actions: committedStreamRef.current.actions,
+            },
+          ]);
+        }
+        setStreamingContent('');
+        setStreamingActions([]);
         setLastFailedPrompt(trimmed);
         if (err instanceof ApiError && (err.status === 503 || err.code === 'ollama_unavailable')) {
           setChatError(
@@ -228,11 +353,30 @@ export function ChatPage() {
           setChatError(err instanceof ApiError ? err.message : "Couldn't finish that reply.");
         }
       } finally {
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+        }
+        if (controller.signal.aborted && committedStreamRef.current.text.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              session_id: sessionId,
+              role: 'assistant',
+              content: committedStreamRef.current.text,
+              created_at: new Date().toISOString(),
+              assigned_actions: committedStreamRef.current.actions,
+            },
+          ]);
+          setStreamingContent('');
+          setStreamingActions([]);
+        }
         abortRef.current = null;
         setStreaming(false);
       }
     },
-    [sessionId, streaming, status?.base_url, checkHealth],
+    [sessionId, streaming, thinkHarder, status?.base_url, checkHealth, navigate],
   );
 
   useEffect(() => {
@@ -372,7 +516,7 @@ export function ChatPage() {
               Try again
             </Button>
           </div>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && !streaming ? (
           <div className="flex flex-col items-start gap-4 py-6 sm:flex-row sm:items-center">
             <NotebookDoodle className="h-24 w-24 shrink-0" />
             <div>
@@ -385,69 +529,60 @@ export function ChatPage() {
           </div>
         ) : (
           <div className="flex flex-col gap-5" aria-live="polite">
-            {messages.map((msg) => {
-              const isAssistant = msg.role === 'assistant';
-              return (
+            {messages.map((msg) => (
+              <ChatMessageRow
+                key={msg.id}
+                msg={msg}
+                userInitials={userInitials}
+                userName={user?.name || 'You'}
+              />
+            ))}
+
+            {streaming && (
+              <div className="flex items-start gap-3 border-l-2 border-[var(--color-ink)] pl-3">
                 <div
-                  key={msg.id}
-                  className={`flex items-start gap-3 border-l-2 pl-3 ${
-                    isAssistant
-                      ? 'border-[var(--color-ink)]'
-                      : 'border-[var(--color-border-hairline)]'
-                  }`}
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-highlighter)] font-heading text-xs font-bold text-[var(--color-highlighter-ink)]"
                 >
-                  <div
-                    aria-hidden="true"
-                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] font-heading text-xs font-bold ${
-                      isAssistant
-                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
-                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)]'
-                    }`}
-                  >
-                    {isAssistant ? 'IA' : userInitials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-ink-muted)]">
-                      <span>{isAssistant ? 'iduppu azhagi' : user?.name || 'You'}</span>
-                    </div>
-                    {msg.content ? (
-                      <div className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-[var(--color-ink)]">
-                        {msg.content}
-                      </div>
-                    ) : (
-                      <p className="mt-1 text-sm text-[var(--color-ink-muted)]">Writing reply...</p>
-                    )}
-
-                    {msg.assigned_actions && msg.assigned_actions.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-2">
-                        {msg.assigned_actions.map((act, idx) => (
-                          <Link
-                            key={`${act.kind}-${idx}`}
-                            to={act.route}
-                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
-                          >
-                            <span>Saved: {act.summary}</span>
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-
-                    {msg.retrieved_memories && msg.retrieved_memories.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {msg.retrieved_memories.map((mem) => (
-                          <span
-                            key={mem.id}
-                            className="rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-0.5 text-xs text-[var(--color-ink-muted)]"
-                          >
-                            Note: {mem.title || mem.kind}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  IA
                 </div>
-              );
-            })}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--color-ink-muted)]">
+                    <span>iduppu azhagi</span>
+                    <button
+                      type="button"
+                      onClick={() => abortRef.current?.abort()}
+                      className="rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink)] hover:bg-[var(--color-paper-muted)]"
+                    >
+                      Stop
+                    </button>
+                  </div>
+                  {streamingContent ? (
+                    <div className="mt-1 whitespace-pre-wrap text-base leading-relaxed text-[var(--color-ink)]">
+                      {streamingContent}
+                    </div>
+                  ) : (
+                    <p className="mt-1 font-note text-base text-[var(--color-ink-muted)]">
+                      {thinkHarder ? 'Sensei is thinking harder...' : 'Sensei is thinking...'}
+                    </p>
+                  )}
+
+                  {streamingActions && streamingActions.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {streamingActions.map((act, idx) => (
+                        <Link
+                          key={`${act.kind}-${idx}`}
+                          to={act.route}
+                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
+                        >
+                          <span>{act.kind === 'navigate' ? act.summary : `Saved: ${act.summary}`}</span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <div ref={bottomRef} />
           </div>
         )}
@@ -515,7 +650,21 @@ export function ChatPage() {
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={streaming}
+              onClick={() => setThinkHarder((prev) => !prev)}
+              aria-pressed={thinkHarder}
+              title="Use deeper reasoning model and higher token limit"
+              className={`press-feedback rounded-[6px] border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                thinkHarder
+                  ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold'
+                  : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)] hover:text-[var(--color-ink)]'
+              }`}
+            >
+              {thinkHarder ? 'Think harder: On' : 'Think harder'}
+            </button>
             {speechSupported && (
               <Button
                 variant={listening ? 'danger' : 'secondary'}

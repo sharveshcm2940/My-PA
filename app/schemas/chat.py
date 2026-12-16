@@ -10,6 +10,7 @@ class ChatRequest(BaseModel):
     session_id: str = Field(default="default", min_length=1, max_length=100)
     include_memory: bool = True
     memory_top_k: int | None = Field(default=None, ge=1, le=15)
+    think_harder: bool = False
 
 
 class ChatMessageRead(BaseModel):

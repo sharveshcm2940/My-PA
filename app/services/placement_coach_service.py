@@ -33,7 +33,7 @@ from app.schemas.placement import (
     RoadmapWeek,
     TopicDiagnosticScore,
 )
-from app.services.ollama_client import OllamaClient, call_json_with_repair
+from app.services.ollama_client import OllamaClient, call_json_with_repair, client_for_feature
 
 MENTOR_STAGES: tuple[MentorStage, ...] = ("hint_1", "hint_2", "approach", "code")
 CORE_CATEGORIES: tuple[str, ...] = ("aptitude", "dsa", "core_cs", "sql", "hr", "communication")
@@ -1016,8 +1016,12 @@ async def respond_mock_interview(
     if ollama_client is not None:
         try:
             transcript = "\n".join(f"Q{t.question_number}: {t.question}\nA: {t.answer}" for t in turns)
+            interview_client = client_for_feature(ollama_client, "interview")
+            if hasattr(interview_client, "resolve_available_model"):
+                resolved = await interview_client.resolve_available_model(interview_client.model)
+                interview_client = interview_client.for_feature("interview", resolved_model=resolved)
             feedback = await call_json_with_repair(
-                ollama_client,
+                interview_client,
                 [
                     {
                         "role": "system",
@@ -1164,8 +1168,12 @@ async def review_resume(
                 summ = str(parsed.get("summary") or f"Reviewed {len(numbered_lines)} lines.")
                 return parsed_fixes, summ
 
+            resume_client = client_for_feature(ollama_client, "resume")
+            if hasattr(resume_client, "resolve_available_model"):
+                resolved = await resume_client.resolve_available_model(resume_client.model)
+                resume_client = resume_client.for_feature("resume", resolved_model=resolved)
             res = await call_json_with_repair(
-                ollama_client,
+                resume_client,
                 [
                     {
                         "role": "system",

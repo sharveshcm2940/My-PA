@@ -24,7 +24,7 @@ _INJECTION_GUARD_RE = re.compile(
 )
 
 _EXPLICIT_COMMAND_RE = re.compile(
-    r"\b(?:assign|add|create|schedule|set|give\s+me|put)\b",
+    r"\b(?:assign|add|create|schedule|set|put|give\s+me\s+(?:a\s+|an\s+|today'?s\s+)?(?:new\s+)?(?:task|tasks|study\s+task|placement\s+task|todo|daily\s+plan))\b",
     re.IGNORECASE,
 )
 

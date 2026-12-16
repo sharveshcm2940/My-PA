@@ -289,6 +289,16 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_chat_session_created ON chat_messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_chat_user_session ON chat_messages(user_id, session_id, id);
 
+CREATE TABLE IF NOT EXISTS chat_session_summaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_key TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    summary_text TEXT NOT NULL DEFAULT '',
+    summarized_up_to_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_key, session_id)
+);
+
 CREATE TABLE IF NOT EXISTS daily_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     plan_date TEXT NOT NULL UNIQUE,

@@ -91,3 +91,22 @@
 23. **PWA Branding Icons & Code-Split Performance (`scripts/generate_pwa_icons.py` + `web/src/App.tsx`):**
     - Highlighter-yellow (`#FFD23F`) square icons with hand-drawn ink `"S"` (`#1E2A44`) generated deterministically as `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, and `favicon.svg`.
     - Route-level `React.lazy` splits heavy pages (`TasksPage`, `StudyPage`, `MarksPage`, `PlacementPage`, `ReviewPage`, `SettingsPage`, `ChatPage`, `OnboardingPage`, `LandingPage`, `OfflinePage`) to achieve 92–100 Lighthouse Performance alongside 100 Accessibility and 100 Best Practices.
+
+
+# Architecture & Performance Decisions (Chat Latency Optimization)
+
+24. **Hardware-Matched Dual-Model Config & Ollama Tuning (`app/config.py`, `app/services/ollama_client.py`):**
+    - Measured host hardware: 13th Gen Intel Core i9-13900H (14 cores / 20 threads), 16 GB physical RAM, Intel Iris Xe iGPU (no CUDA/discrete GPU -> Ollama runs 100% CPU via `llamacpp` at ~11–13 tok/s on `llama3.2:latest` 3.2B Q4_K_M).
+    - Set `OLLAMA_KEEP_ALIVE=24h`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_TEMPERATURE=0.2`, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, and per-feature `num_predict` caps (`chat=400`, `plan=500`, `quiz=600`, `deep=600`). Added background startup warmup (`app/main.py` lifespan) with a 1-token chat + embed request so models stay hot in RAM.
+    - Configured `OLLAMA_FAST_MODEL` (chat, check-ins, short answers) and `OLLAMA_DEEP_MODEL` (teaching, mock interviews, resume review, `think_harder`) with automatic `/api/tags` availability check and safe fallback to `fast_model` so missing secondary tags never trigger 404 errors on 16 GB hosts. Both models stay set to `llama3.2` in `.env` by default given 16 GB host RAM headroom (~2.7–4 GB free alongside OS/IDE/Vite), with `qwen2.5:7b` recommended when RAM >= 24 GB or a discrete GPU is available.
+    - `"think": false` is sent by default on `/api/chat`, and `"think": true` only when `think_harder: true` is opted into (with HTTP 400 fallback for non-thinking models like Llama 3.2).
+
+25. **Prefix-Friendly Concise Prompt, Scoped Context, Rolling 6-Turn Summaries & Cached Retrieval (`prompts/system.txt`, `app/services/chat_service.py`, `app/services/memory_service.py`):**
+    - Trimmed `prompts/system.txt` from ~922 estimated tokens (3,688 chars) down to <400 tokens (~395 est. tokens / 1,579 chars), placed byte-identical first with static `[STUDENT PROFILE]` immediately after so Ollama reuses the leading KV prefix.
+    - Scoped context dynamically via `intent_router.analyze_chat_context_scope`: pure concept questions skip academic/task/placement dumps, single-course/unit questions filter to just that unit, and broad queries receive compact headers.
+    - Replaced 10-turn raw history with `keep_recent=6` verbatim turns plus a persisted rolling digest in `chat_session_summaries`.
+    - Added bounded TTL caches (`_EMBED_CACHE`, `_SEARCH_CACHE`), zero-memory early exit, `top_k <= 3`, and concurrent `asyncio.create_task` memory embedding overlapped with SQLite reads.
+
+26. **Deterministic Code Intent Router & Tight Chat UI (`app/services/intent_router.py`, `web/src/pages/ChatPage.tsx`):**
+    - Greetings, simple navigation (`open marks`, etc.), today's tasks, next/course exams, CGPA/SGPA lookups, needed SGPA/target math, attendance checks, streaks, and notification previews execute purely in Python (< 10 ms), while mixed eligibility/time-budget queries inject `[COMPUTED FACTS]` so the LLM only phrases verified numbers. Fixed `"give me a ... summary"` false assignment trigger in `chat_actions.py`.
+    - Split `ChatMessageRow` with `React.memo`, buffered live tokens in an isolated streaming row with `requestAnimationFrame` (flushing token #1 immediately), replaced spinners with `"Sensei is thinking..."` + Stop button, and added opt-in `Think harder` toggle plus instant quick-reply chips.

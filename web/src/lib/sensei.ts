@@ -428,7 +428,7 @@ export function getChatHistory(sessionId: string) {
 }
 
 export async function streamSenseiChat(
-  payload: { message: string; session_id: string; include_memory?: boolean },
+  payload: { message: string; session_id: string; include_memory?: boolean; think_harder?: boolean },
   handlers: {
     onToken: (token: string) => void;
     onActions?: (actions: ChatAssignedAction[]) => void;

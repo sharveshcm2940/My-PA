@@ -223,10 +223,21 @@ def test_phase3_chat_context_includes_profile_and_missing_data_markers(client: T
         assert status_resp.status_code == 200
         assert status_resp.json()["reachable"] is False
 
+        # Direct exam lookup runs fast in code without touching Ollama and refuses to invent dates
         with client.stream(
             "POST",
             "/chat",
-            json={"message": "When is my IT22601 exam?", "session_id": "phase3-session"},
+            json={"message": "When is my IT22601 exam?", "session_id": "phase3-fast"},
+        ) as fast_resp:
+            assert fast_resp.status_code == 200
+            fast_body = "".join(fast_resp.iter_text())
+            assert "don't have" in fast_body.lower()
+
+        # Mixed planning prompt triggers Ollama and injects live student context
+        with client.stream(
+            "POST",
+            "/chat",
+            json={"message": "What should I do now for IT22601 and Finish ML Lab Manual?", "session_id": "phase3-session"},
         ) as stream_resp:
             assert stream_resp.status_code == 200
             _ = "".join(stream_resp.iter_text())

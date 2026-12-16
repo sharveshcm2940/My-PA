@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -17,6 +18,17 @@ from app.services.ollama_client import OllamaClient
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 LOCAL_EMBED_DIM = 256
+_EMBED_CACHE: dict[tuple[str, str], tuple[float, list[float], str]] = {}
+_SEARCH_CACHE: dict[tuple[int | None, str, int, float | None, bool, int, int], tuple[float, list[MemorySearchResult]]] = {}
+_EMBED_TTL_SECONDS = 3600.0
+_SEARCH_TTL_SECONDS = 600.0
+_MAX_CACHE_ENTRIES = 512
+
+
+def clear_memory_caches() -> None:
+    """Clear embedding and retrieval caches (used in tests or after bulk updates)."""
+    _EMBED_CACHE.clear()
+    _SEARCH_CACHE.clear()
 
 
 def _utc_now_iso() -> str:
@@ -66,8 +78,23 @@ def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
 
 
 async def embed_text(text: str, ollama_client: OllamaClient | None) -> tuple[list[float], str]:
-    """Generate an embedding via Ollama when available, falling back to local hash embeddings."""
-    if ollama_client is not None:
+    """Generate an embedding via Ollama when available (cached for real OllamaClient), else local hash."""
+    normalized = " ".join(text.lower().split())
+    if isinstance(ollama_client, OllamaClient):
+        cache_key = (ollama_client.embed_model, normalized)
+        now = time.monotonic()
+        cached = _EMBED_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _EMBED_TTL_SECONDS:
+            return cached[1], cached[2]
+        try:
+            vec = await ollama_client.embed(text)
+            if len(_EMBED_CACHE) >= _MAX_CACHE_ENTRIES:
+                _EMBED_CACHE.pop(next(iter(_EMBED_CACHE)))
+            _EMBED_CACHE[cache_key] = (now, vec, "ollama")
+            return vec, "ollama"
+        except OllamaUnavailableError:
+            pass
+    elif ollama_client is not None:
         try:
             vec = await ollama_client.embed(text)
             return vec, "ollama"
@@ -120,6 +147,7 @@ async def create_memory(
         ),
     )
     row = conn.execute("SELECT * FROM memories WHERE id = ?", (cursor.lastrowid,)).fetchone()
+    _SEARCH_CACHE.clear()
     return _row_to_memory(row)
 
 
@@ -152,6 +180,16 @@ def delete_memory(conn: sqlite3.Connection, memory_id: int, *, user_id: int | No
         cursor = conn.execute("DELETE FROM memories WHERE id = ? AND user_id IS NULL", (memory_id,))
     if cursor.rowcount == 0:
         raise NotFoundError(f"Memory {memory_id} not found.")
+    _SEARCH_CACHE.clear()
+
+
+def has_memories(conn: sqlite3.Connection, *, user_id: int | None = None) -> bool:
+    """Fast check for whether any stored memories exist for `user_id`."""
+    if user_id is not None:
+        row = conn.execute("SELECT 1 FROM memories WHERE user_id = ? LIMIT 1", (user_id,)).fetchone()
+    else:
+        row = conn.execute("SELECT 1 FROM memories WHERE user_id IS NULL LIMIT 1").fetchone()
+    return row is not None
 
 
 async def search_memories(
@@ -159,18 +197,27 @@ async def search_memories(
     query: str,
     ollama_client: OllamaClient | None,
     *,
-    top_k: int = 5,
+    top_k: int = 3,
     user_id: int | None = None,
     min_score: float | None = None,
     auto_filter: bool = False,
 ) -> list[MemorySearchResult]:
-    """Retrieve the top-k most semantically relevant memories for `user_id`."""
+    """Retrieve the top-k most semantically relevant memories for `user_id` (with result caching)."""
     if user_id is not None:
         rows = conn.execute("SELECT * FROM memories WHERE user_id = ? ORDER BY id DESC", (user_id,)).fetchall()
     else:
         rows = conn.execute("SELECT * FROM memories WHERE user_id IS NULL ORDER BY id DESC").fetchall()
     if not rows:
         return []
+
+    max_id = int(rows[0]["id"])
+    norm_q = " ".join(query.lower().split())
+    cache_key = (user_id, norm_q, top_k, min_score, auto_filter, len(rows), max_id)
+    now = time.monotonic()
+    if isinstance(ollama_client, OllamaClient) or ollama_client is None:
+        cached = _SEARCH_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _SEARCH_TTL_SECONDS:
+            return cached[1]
 
     query_vec, query_source = await embed_text(query, ollama_client)
     effective_min = min_score
@@ -209,7 +256,12 @@ async def search_memories(
         )
 
     scored.sort(key=lambda item: item.score, reverse=True)
-    return scored[:top_k]
+    result = scored[:top_k]
+    if isinstance(ollama_client, OllamaClient) or ollama_client is None:
+        if len(_SEARCH_CACHE) >= _MAX_CACHE_ENTRIES:
+            _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
+        _SEARCH_CACHE[cache_key] = (now, result)
+    return result
 
 
 async def summarize_and_store_session(

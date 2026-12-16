@@ -18,7 +18,7 @@ from app.schemas.academics import (
     WeakPointRead,
     WeakPointReviewRequest,
 )
-from app.services.ollama_client import OllamaClient, call_json_with_repair
+from app.services.ollama_client import OllamaClient, call_json_with_repair, client_for_feature
 
 SPACED_INTERVALS_DAYS: tuple[int, ...] = (1, 3, 7, 21)
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -233,8 +233,12 @@ async def start_teaching_session(
 
     if ollama_client is not None:
         try:
+            teach_client = client_for_feature(ollama_client, "teach")
+            if hasattr(teach_client, "resolve_available_model"):
+                resolved = await teach_client.resolve_available_model(teach_client.model)
+                teach_client = teach_client.for_feature("teach", resolved_model=resolved)
             lesson = await call_json_with_repair(
-                ollama_client,
+                teach_client,
                 [
                     {
                         "role": "system",
@@ -364,8 +368,9 @@ async def submit_teaching_session(
                         out.append((bool(r["is_correct"]), str(r.get("feedback", "")).strip() or "Reviewed."))
                     return out
 
+                quiz_client = client_for_feature(ollama_client, "quiz")
                 llm_evals = await call_json_with_repair(
-                    ollama_client,
+                    quiz_client,
                     [
                         {
                             "role": "system",

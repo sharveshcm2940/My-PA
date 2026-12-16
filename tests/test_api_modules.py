@@ -285,7 +285,11 @@ def test_chat_returns_503_when_ollama_down(client: TestClient) -> None:
 
     client.app.dependency_overrides[chat_router.get_ollama_client] = lambda: DeadOllama()
     try:
-        resp = client.post("/chat", json={"message": "hello", "session_id": "s_err"})
+        # Greetings resolve fast in code even offline; LLM-routed prompts must fail cleanly with 503.
+        resp = client.post(
+            "/chat",
+            json={"message": "Explain RSA encryption with a concrete example", "session_id": "s_err"},
+        )
         assert resp.status_code == 503
         assert resp.json()["error"]["code"] == "ollama_unavailable"
     finally:

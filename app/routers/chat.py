@@ -13,7 +13,7 @@ from app.routers.auth import get_optional_current_user
 from app.schemas.chat import ChatMessageRead, ChatRequest, ChatSessionRead, ChatStatusRead
 from app.services import chat_service
 from app.services.auth_service import chat_rate_limiter
-from app.services.ollama_client import OllamaClient
+from app.services.ollama_client import OllamaClient, get_recent_llm_metrics
 
 router = APIRouter(tags=["chat"])
 
@@ -28,6 +28,11 @@ async def get_chat_status(
 ) -> ChatStatusRead:
     health = await ollama.check_health()
     return ChatStatusRead(**health)
+
+
+@router.get("/chat/metrics")
+def get_chat_metrics(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, object]:
+    return {"metrics": get_recent_llm_metrics(limit=limit)}
 
 
 @router.get("/chat/sessions", response_model=list[ChatSessionRead])

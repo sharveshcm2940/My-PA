@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,14 +27,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_db(settings.db_path)
 
     runner: SchedulerRunner | None = None
+    warmup_task: asyncio.Task[object] | None = None
     if settings.scheduler_enabled and settings.db_path != ":memory:":
         runner = SchedulerRunner(settings)
         runner.start()
+        warmup_task = asyncio.create_task(OllamaClient.from_settings(settings).warmup())
     app.state.scheduler_runner = runner
 
     try:
         yield
     finally:
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
         if runner is not None:
             await runner.stop()
 
