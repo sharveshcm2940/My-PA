@@ -210,8 +210,8 @@ def seed_demo() -> None:
             user_id,
             3,
             OnboardingStep3(
-                completed_credits=89.0,
-                current_cgpa=7.07,
+                completed_credits=112.0,
+                current_cgpa=7.103,
                 target_cgpa=7.5,
             ),
         )
@@ -233,12 +233,13 @@ def seed_demo() -> None:
             (2, 23.0, 7.04),
             (3, 20.5, 7.07),
             (4, 22.0, 7.403),
+            (5, 23.0, 7.223),
         ):
             if conn.execute("SELECT 1 FROM semester_records WHERE semester = ?", (sem,)).fetchone():
                 academics_service.update_semester_record(
                     conn,
                     sem,
-                    SemesterRecordUpdate(total_credits=cr_val, sgpa=sgpa_val, notes="Official Sem 1-4 SGPA"),
+                    SemesterRecordUpdate(total_credits=cr_val, sgpa=sgpa_val, notes="Official Sem 1-5 SGPA"),
                 )
             else:
                 academics_service.create_semester_record(
@@ -248,7 +249,7 @@ def seed_demo() -> None:
                         total_credits=cr_val,
                         sgpa=sgpa_val,
                         status="completed",
-                        notes="Official Sem 1-4 SGPA",
+                        notes="Official Sem 1-5 SGPA",
                     ),
                 )
         for code, units in SEM6_SYLLABUS.items():
