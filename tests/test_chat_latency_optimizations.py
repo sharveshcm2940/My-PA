@@ -133,3 +133,37 @@ def test_memory_embedding_cache_and_zero_memories_skip(client: TestClient) -> No
     res = client.get("/chat/metrics")
     assert res.status_code == 200
     assert "metrics" in res.json()
+
+
+def test_long_chat_task_assignment_clips_title_and_parses_tmrw(client: TestClient) -> None:
+    long_prompt = (
+        "assign Tasks tmrw i have to start learning DSA arrays, sliding window, recursion trees, "
+        "SQL joins, DBMS normalization, OS deadlocks, computer networks TCP handshake, and IT22609 unit 1 "
+        "ciphers in detail so I can stay ahead before campus placements start in March 2027. "
+        "I have completed tasks from yesterday."
+    )
+
+    class CaptureOllama:
+        async def embed(self, text: str) -> list[float]:
+            raise OllamaUnavailableError("offline")
+
+        async def stream_chat(self, messages: list[dict[str, str]]):
+            async def _g():
+                yield "Assigned cleanly."
+
+            return _g()
+
+    client.app.dependency_overrides[chat_router.get_ollama_client] = lambda: CaptureOllama()
+    try:
+        with client.stream("POST", "/chat", json={"message": long_prompt, "session_id": "long-assign"}) as resp:
+            assert resp.status_code == 200
+            _ = "".join(resp.iter_text())
+    finally:
+        client.app.dependency_overrides.clear()
+
+    tasks = client.get("/tasks").json()
+    assert len(tasks) == 1
+    assert len(tasks[0]["title"]) <= 200
+    assert tasks[0]["due_date"] is not None
+    assert "March 2027" in tasks[0]["notes"]
+

@@ -6,6 +6,8 @@ import re
 import sqlite3
 from datetime import date, timedelta
 
+from pydantic import ValidationError
+
 from app.exceptions import SenseiError
 from app.schemas.academics import StudyPlanRequest
 from app.schemas.placement import CompanyTrackerCreate, PlacementTopicCreate
@@ -94,7 +96,7 @@ def _parse_due_date(clause: str, ref_date: date) -> date:
         except ValueError:
             pass
     lower = clause.lower()
-    if "tomorrow" in lower:
+    if re.search(r"\b(?:tomorrow|tmrw|tommorow)\b", lower):
         return ref_date + timedelta(days=1)
     if "next week" in lower:
         return ref_date + timedelta(days=7)
@@ -136,21 +138,32 @@ def _infer_placement_category(clause: str) -> str:
     return "dsa"
 
 
-def _clean_task_title(clause: str, fallback: str) -> str:
+def _clean_task_title(clause: str, fallback: str, *, max_len: int = 180) -> tuple[str, str]:
     cleaned = _LEAD_NOISE_RE.sub("", clause.strip())
     cleaned = _DURATION_RE.sub("", cleaned)
-    cleaned = re.sub(r"\b(?:today|tomorrow|tonight|next\s+week|urgent|high\s+priority|medium\s+priority|low\s+priority)\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:today|tomorrow|tmrw|tommorow|tonight|next\s+week|urgent|high\s+priority|medium\s+priority|low\s+priority)\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = _ISO_DATE_RE.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
     if len(cleaned) < 3:
-        return fallback
-    return cleaned[0].upper() + cleaned[1:]
+        return fallback[:max_len], ""
+    normalized = cleaned[0].upper() + cleaned[1:]
+    if len(normalized) <= max_len:
+        return normalized, ""
+    clipped = normalized[: max_len - 3].rsplit(" ", 1)[0].strip(" ,.-:;")
+    if len(clipped) < 10:
+        clipped = normalized[: max_len - 3]
+    return f"{clipped}...", normalized[:1800]
 
 
 def _split_clauses(message: str) -> list[str]:
     normalized = message.strip()
     parts = re.split(
-        r"(?:\n+|;\s*|,\s*(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b)|\s+\band\b\s+(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b))",
+        r"(?:\n+|;\s*|(?<!\d)\.\s+|,\s*(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b)|\s+\band\b\s+(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b))",
         normalized,
         flags=re.IGNORECASE,
     )
@@ -186,6 +199,9 @@ def apply_chat_assignments(
 
     for clause in clauses:
         lower = clause.lower()
+        # Skip past-status statements ("I have completed...") unless paired with an explicit assignment verb
+        if re.match(r"^\s*(?:i\s+(?:have\s+|already\s+)?(?:completed|finished|done)|already\s+(?:completed|done))\b", lower):
+            continue
         # Inherit command check across multi-item split ("assign X and study Y")
         if not (_EXPLICIT_COMMAND_RE.search(clause) or _TARGET_HINT_RE.search(clause)):
             continue
@@ -262,7 +278,7 @@ def apply_chat_assignments(
                 actions.append(
                     {
                         "kind": "study",
-                        "summary": f"Created backward study plan for {plan.course_code} ({len(plan.items)} steps)",
+                        "summary": f"Created backward study plan for {plan.course_code} ({len(plan.schedule)} steps)",
                         "route": "/study",
                     }
                 )
@@ -276,32 +292,37 @@ def apply_chat_assignments(
             mins = _parse_minutes(clause, default=45)
             due = _parse_due_date(clause, ref_date)
             cat = _infer_placement_category(clause)
-            title = _clean_task_title(clause, f"Placement {cat.upper()} practice")
-            existing_topic = conn.execute(
-                "SELECT id FROM placement_topics WHERE LOWER(name) = ?",
-                (title.lower(),),
-            ).fetchone()
-            if existing_topic is None:
-                placement_service.create_topic(
+            title, overflow_notes = _clean_task_title(clause, f"Placement {cat.upper()} practice")
+            topic_name = title[:140]
+            try:
+                existing_topic = conn.execute(
+                    "SELECT id FROM placement_topics WHERE LOWER(name) = ?",
+                    (topic_name.lower(),),
+                ).fetchone()
+                if existing_topic is None:
+                    placement_service.create_topic(
+                        conn,
+                        PlacementTopicCreate(
+                            name=topic_name,
+                            category=cat,  # type: ignore[arg-type]
+                            proficiency=0,
+                            status="learning",
+                        ),
+                    )
+                task = tasks_service.create_task(
                     conn,
-                    PlacementTopicCreate(
-                        name=title[:140],
-                        category=cat,  # type: ignore[arg-type]
-                        proficiency=0,
-                        status="learning",
+                    TaskCreate(
+                        title=title,
+                        course_category="placement",
+                        due_date=due,
+                        priority=_parse_priority(clause),
+                        estimated_minutes=mins,
+                        recurrence=_parse_recurrence(clause),
+                        notes=overflow_notes,
                     ),
                 )
-            task = tasks_service.create_task(
-                conn,
-                TaskCreate(
-                    title=title,
-                    course_category="placement",
-                    due_date=due,
-                    priority=_parse_priority(clause),
-                    estimated_minutes=mins,
-                    recurrence=_parse_recurrence(clause),
-                ),
-            )
+            except (ValidationError, SenseiError):
+                continue
             created_any_task = True
             actions.append(
                 {
@@ -318,18 +339,22 @@ def apply_chat_assignments(
             due = _parse_due_date(clause, ref_date)
             category = matched_course or ("study" if re.search(r"\b(?:study|revise|revision|learn)\b", lower) else "general")
             fallback = f"Study {matched_course}" if matched_course else "Study task"
-            title = _clean_task_title(clause, fallback)
-            task = tasks_service.create_task(
-                conn,
-                TaskCreate(
-                    title=title,
-                    course_category=category,
-                    due_date=due,
-                    priority=_parse_priority(clause),
-                    estimated_minutes=mins,
-                    recurrence=_parse_recurrence(clause),
-                ),
-            )
+            title, overflow_notes = _clean_task_title(clause, fallback)
+            try:
+                task = tasks_service.create_task(
+                    conn,
+                    TaskCreate(
+                        title=title,
+                        course_category=category,
+                        due_date=due,
+                        priority=_parse_priority(clause),
+                        estimated_minutes=mins,
+                        recurrence=_parse_recurrence(clause),
+                        notes=overflow_notes,
+                    ),
+                )
+            except (ValidationError, SenseiError):
+                continue
             created_any_task = True
             kind = "study" if matched_course or category == "study" else "task"
             route = "/study" if kind == "study" else "/tasks"
