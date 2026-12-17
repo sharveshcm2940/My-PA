@@ -14,17 +14,22 @@ import {
   MarginNote,
   NotebookDoodle,
   PaperCard,
+  PenCheckbox,
   SkeletonCard,
   StampBadge,
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { ApiError } from '../lib/api';
 import {
+  formatShortNotebookDate,
   getChatHistory,
   getChatSessions,
   getChatStatus,
   notifyTasksChanged,
   streamSenseiChat,
+  updateTask,
+  type ChatAssignedAction,
   type ChatMessageRead,
   type ChatSessionRead,
   type ChatStatusRead,
@@ -48,6 +53,90 @@ const QUICK_CHIPS = [
     prompt: "I'm stuck on what I need to finish today. Ask me what is really going wrong before advising.",
   },
 ] as const;
+
+function AssignedChecklistBlock({ actions }: { actions: ChatAssignedAction[] }) {
+  const { pushToast } = useToast();
+  const taskActions = actions.filter((a) => typeof a.task_id === 'number');
+  const otherActions = actions.filter((a) => typeof a.task_id !== 'number');
+
+  const [completedIds, setCompletedIds] = useState<Record<number, boolean>>(() => {
+    const init: Record<number, boolean> = {};
+    taskActions.forEach((a) => {
+      if (typeof a.task_id === 'number') init[a.task_id] = a.status === 'completed';
+    });
+    return init;
+  });
+  const [busyIds, setBusyIds] = useState<number[]>([]);
+
+  const handleToggle = async (act: ChatAssignedAction, checked: boolean) => {
+    const tid = act.task_id;
+    if (typeof tid !== 'number') return;
+    setBusyIds((prev) => [...prev, tid]);
+    setCompletedIds((prev) => ({ ...prev, [tid]: checked }));
+    try {
+      await updateTask(tid, { status: checked ? 'completed' : 'pending' });
+      notifyTasksChanged();
+      pushToast(checked ? `Completed "${act.title || act.summary}".` : `Reopened "${act.title || act.summary}".`, 'success');
+    } catch (err) {
+      setCompletedIds((prev) => ({ ...prev, [tid]: !checked }));
+      pushToast(err instanceof ApiError ? err.message : "Couldn't update task status.", 'error');
+    } finally {
+      setBusyIds((prev) => prev.filter((id) => id !== tid));
+    }
+  };
+
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {taskActions.length > 0 && (
+        <div className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-1.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink)]">
+              Assigned Checklist ({taskActions.length})
+            </span>
+            <Link to="/tasks" className="text-xs font-semibold text-[var(--color-sky-blue)] no-underline hover:underline">
+              Open Kanban &rarr;
+            </Link>
+          </div>
+          <div className="flex flex-col gap-2">
+            {taskActions.map((act) => {
+              const tid = act.task_id!;
+              const checked = Boolean(completedIds[tid]);
+              const metaParts = [
+                act.course_category || 'general',
+                act.estimated_minutes ? `${act.estimated_minutes}m` : null,
+                act.due_date ? `due ${formatShortNotebookDate(act.due_date)}` : null,
+              ].filter(Boolean);
+              return (
+                <PenCheckbox
+                  key={tid}
+                  checked={checked}
+                  disabled={busyIds.includes(tid)}
+                  onChange={(next) => handleToggle(act, next)}
+                  label={act.title || act.summary}
+                  meta={metaParts.join(' · ')}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {otherActions.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {otherActions.map((act, idx) => (
+            <Link
+              key={`${act.kind}-${idx}`}
+              to={act.route}
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
+            >
+              <span>{act.kind === 'navigate' ? act.summary : `Saved: ${act.summary}`}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ChatMessageRowProps {
   msg: ChatMessageRead;
@@ -82,17 +171,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ msg, userInitials, userNam
         </div>
 
         {msg.assigned_actions && msg.assigned_actions.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {msg.assigned_actions.map((act, idx) => (
-              <Link
-                key={`${act.kind}-${idx}`}
-                to={act.route}
-                className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
-              >
-                <span>{act.kind === 'navigate' ? act.summary : `Saved: ${act.summary}`}</span>
-              </Link>
-            ))}
-          </div>
+          <AssignedChecklistBlock actions={msg.assigned_actions} />
         )}
 
         {msg.retrieved_memories && msg.retrieved_memories.length > 0 && (
@@ -568,17 +647,7 @@ export function ChatPage() {
                   )}
 
                   {streamingActions && streamingActions.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      {streamingActions.map((act, idx) => (
-                        <Link
-                          key={`${act.kind}-${idx}`}
-                          to={act.route}
-                          className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)] px-2.5 py-1 text-xs font-medium text-[var(--color-margin-green-text)] no-underline hover:underline"
-                        >
-                          <span>{act.kind === 'navigate' ? act.summary : `Saved: ${act.summary}`}</span>
-                        </Link>
-                      ))}
-                    </div>
+                    <AssignedChecklistBlock actions={streamingActions} />
                   )}
                 </div>
               </div>

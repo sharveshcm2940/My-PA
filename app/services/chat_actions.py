@@ -26,12 +26,13 @@ _INJECTION_GUARD_RE = re.compile(
 )
 
 _EXPLICIT_COMMAND_RE = re.compile(
-    r"\b(?:assign|add|create|schedule|set|put|give\s+me\s+(?:a\s+|an\s+|today'?s\s+)?(?:new\s+)?(?:task|tasks|study\s+task|placement\s+task|todo|daily\s+plan))\b",
+    r"\b(?:assign|add|create|schedule|set|put|checklist|"
+    r"(?:make|build|prepare|give\s+me)\s+(?:a\s+|an\s+|today'?s\s+)?(?:new\s+)?(?:task|tasks|checklist|study\s+task|placement\s+task|todo|daily\s+plan))\b",
     re.IGNORECASE,
 )
 
 _TARGET_HINT_RE = re.compile(
-    r"\b(?:task|tasks|todo|study|revise|revision|learn|unit\s*\d|placement|practice|drill|dsa|aptitude|sql|core\s*cs|coding|company|companies|plan)\b",
+    r"\b(?:task|tasks|checklist|todo|study|revise|revision|learn|unit\s*\d|placement|practice|drill|dsa|aptitude|sql|core\s*cs|coding|company|companies|plan)\b",
     re.IGNORECASE,
 )
 
@@ -43,10 +44,18 @@ _DURATION_RE = re.compile(
 _ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 _LEAD_NOISE_RE = re.compile(
-    r"^(?:please\s+|can\s+you\s+|could\s+you\s+|i\s+want\s+you\s+to\s+)?"
-    r"(?:assign(?:\s+me)?|add(?:\s+me)?|create(?:\s+me)?|schedule(?:\s+me)?|set(?:\s+me)?|give\s+me|put)\s+"
-    r"(?:a\s+|an\s+|the\s+|some\s+|today'?s\s+)?(?:(?:new\s+)?(?:task|study\s+task|placement\s+task|todo)(?:\s+(?:to|for|on))?\s+)?",
+    r"^(?:[-*•]\s*|\d+[.)]\s+)?"
+    r"(?:please\s+|can\s+you\s+|could\s+you\s+|i\s+want\s+you\s+to\s+)?"
+    r"(?:(?:i\s+)?(?:have\s+to|need\s+to|want\s+to|must|will)\s+)?"
+    r"(?:assign(?:\s+me)?|add(?:\s+me)?(?:\s+to)?|create(?:\s+me)?|schedule(?:\s+me)?|set(?:\s+me)?|make|prepare|give\s+me|put)\s*"
+    r"(?:a\s+|an\s+|the\s+|some\s+|my\s+|today'?s\s+)?"
+    r"(?:(?:new\s+)?(?:checklist|task|tasks|study\s+task|placement\s+task|todo)(?:\s+(?:to|for|on|of|with))?\s*)?",
     re.IGNORECASE,
+)
+
+_HEADER_COLON_RE = re.compile(
+    r"^([^:\n]{3,90}):\s+(.+)$",
+    re.DOTALL,
 )
 
 _COURSE_ALIASES: tuple[tuple[str, str], ...] = (
@@ -139,7 +148,13 @@ def _infer_placement_category(clause: str) -> str:
 
 
 def _clean_task_title(clause: str, fallback: str, *, max_len: int = 180) -> tuple[str, str]:
-    cleaned = _LEAD_NOISE_RE.sub("", clause.strip())
+    cleaned = clause.strip()
+    # Repeatedly strip leading filler/numbering prefixes cleanly ("assign me to i have to ...")
+    for _ in range(3):
+        next_cleaned = _LEAD_NOISE_RE.sub("", cleaned).strip(" ,.-:;")
+        if next_cleaned == cleaned:
+            break
+        cleaned = next_cleaned
     cleaned = _DURATION_RE.sub("", cleaned)
     cleaned = re.sub(
         r"\b(?:today|tomorrow|tmrw|tommorow|tonight|next\s+week|urgent|high\s+priority|medium\s+priority|low\s+priority)\b",
@@ -160,14 +175,56 @@ def _clean_task_title(clause: str, fallback: str, *, max_len: int = 180) -> tupl
     return f"{clipped}...", normalized[:1800]
 
 
-def _split_clauses(message: str) -> list[str]:
+def _extract_list_header_defaults(
+    message: str, ref_date: date
+) -> tuple[str, date, str, str, bool]:
+    """Extract global due/priority/recurrence defaults & strip list headers before splitting items."""
+    text = message.strip()
+    header_text = text
+    body_text = text
+    is_list_mode = bool(re.search(r"\b(?:tasks|checklist|items)\b|\n\s*(?:[-*•]|\d+[.)])\s+", text, re.IGNORECASE))
+
+    m = _HEADER_COLON_RE.match(text)
+    if m and _TARGET_HINT_RE.search(m.group(1)):
+        header_text = m.group(1)
+        body_text = m.group(2).strip()
+        is_list_mode = True
+
+    default_due = _parse_due_date(header_text, ref_date)
+    default_priority = _parse_priority(header_text)
+    default_recurrence = _parse_recurrence(header_text)
+    return body_text, default_due, default_priority, default_recurrence, is_list_mode
+
+
+def _split_clauses(message: str, *, is_list_mode: bool = False) -> list[str]:
     normalized = message.strip()
-    parts = re.split(
-        r"(?:\n+|;\s*|(?<!\d)\.\s+|,\s*(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b)|\s+\band\b\s+(?=(?:assign|add|create|schedule|set|give|practice|study|revise|solve)\b))",
-        normalized,
-        flags=re.IGNORECASE,
+    if not normalized:
+        return []
+
+    # Never break company tracker lines across commas if they contain role/cutoff metadata
+    if re.search(r"\bcompany\b.*\b(?:role|cutoff|min\s*cgpa|deadline)\b", normalized, re.IGNORECASE):
+        raw_parts = re.split(
+            r"(?:\n+|;\s*|(?<!\d)\.\s+|\s+\band\b\s+(?=(?:assign|add|create|schedule|set|make|prepare|give|practice|study|revise|solve)\b))",
+            normalized,
+            flags=re.IGNORECASE,
+        )
+        return [p.strip(" .") for p in raw_parts if p and p.strip(" .")]
+
+    # Support bulleted/numbered lists, semicolons, sentences, commas, and `and`/`then`
+    comma_pattern = r",\s*" if is_list_mode else r",\s*(?=(?:assign|add|create|schedule|set|make|prepare|give|practice|study|revise|solve|finish|complete|review)\b)"
+    and_pattern = (
+        r"\s+(?:and(?:\s+also)?|then)\s+"
+        if is_list_mode
+        else r"\s+\band\b\s+(?=(?:assign|add|create|schedule|set|make|prepare|give|practice|study|revise|solve|finish|complete|review)\b)"
     )
-    return [p.strip(" .") for p in parts if p and p.strip(" .")]
+    pattern = rf"(?:\n+|;\s*|(?<!\d)\.\s+|(?:^|\s)(?=\d+[.)]\s+)|(?:^|\n)\s*[-*•]\s+|{comma_pattern}|{and_pattern})"
+    parts = re.split(pattern, normalized, flags=re.IGNORECASE)
+    cleaned_parts: list[str] = []
+    for part in parts:
+        item = re.sub(r"^(?:[-*•]\s*|\d+[.)]\s*)", "", (part or "").strip(" ."))
+        if len(item) >= 2:
+            cleaned_parts.append(item)
+    return cleaned_parts
 
 
 def _has_explicit_assignment_intent(message: str) -> bool:
@@ -184,26 +241,45 @@ def apply_chat_assignments(
     message: str,
     *,
     ref_date: date,
-) -> list[dict[str, str]]:
+) -> list[dict[str, object]]:
     """
     Parse and execute explicit user commands in chat to assign tasks, study, or placement items.
-    Only acts when the current direct user message contains an explicit assignment request.
+    Splits multi-item requests into neat individual tasks while honoring header defaults.
     """
     if not _has_explicit_assignment_intent(message):
         return []
 
     db_courses = conn.execute("SELECT id, code, name FROM courses ORDER BY id ASC").fetchall()
-    clauses = _split_clauses(message)
-    actions: list[dict[str, str]] = []
+    body_text, default_due, default_priority, default_recurrence, is_list_mode = _extract_list_header_defaults(
+        message, ref_date
+    )
+    clauses = _split_clauses(body_text, is_list_mode=is_list_mode)
+    actions: list[dict[str, object]] = []
     created_any_task = False
+
+    def _clause_due(c: str) -> date:
+        lower_c = c.lower()
+        if _ISO_DATE_RE.search(c) or re.search(r"\b(?:today|tomorrow|tmrw|tommorow|next\s+week)\b", lower_c):
+            return _parse_due_date(c, ref_date)
+        return default_due
+
+    def _clause_priority(c: str) -> str:
+        lower_c = c.lower()
+        if re.search(r"\b(?:urgent|high|low)\b", lower_c):
+            return _parse_priority(c)
+        return default_priority
+
+    def _clause_recurrence(c: str) -> str:
+        rec = _parse_recurrence(c)
+        return rec if rec != "none" else default_recurrence
 
     for clause in clauses:
         lower = clause.lower()
         # Skip past-status statements ("I have completed...") unless paired with an explicit assignment verb
         if re.match(r"^\s*(?:i\s+(?:have\s+|already\s+)?(?:completed|finished|done)|already\s+(?:completed|done))\b", lower):
             continue
-        # Inherit command check across multi-item split ("assign X and study Y")
-        if not (_EXPLICIT_COMMAND_RE.search(clause) or _TARGET_HINT_RE.search(clause)):
+        # In multi-item list mode, treat every meaningful item as assignable; otherwise require command or target hint
+        if not is_list_mode and not (_EXPLICIT_COMMAND_RE.search(clause) or _TARGET_HINT_RE.search(clause)):
             continue
 
         # 1. Explicit Company Tracker addition
@@ -249,9 +325,10 @@ def apply_chat_assignments(
                 TaskCreate(
                     title="Complete today's 3-part placement drill",
                     course_category="placement",
-                    due_date=ref_date,
-                    priority=_parse_priority(clause),
+                    due_date=_clause_due(clause),
+                    priority=_clause_priority(clause),
                     estimated_minutes=mins,
+                    recurrence=_clause_recurrence(clause),
                 ),
             )
             created_any_task = True
@@ -260,6 +337,12 @@ def apply_chat_assignments(
                     "kind": "placement",
                     "summary": f"Generated {daily_set.practice_date} placement drill & Task #{task.id} ({mins}m)",
                     "route": "/placement",
+                    "task_id": task.id,
+                    "title": task.title,
+                    "course_category": task.course_category,
+                    "due_date": task.due_date,
+                    "estimated_minutes": task.estimated_minutes,
+                    "status": task.status,
                 }
             )
             continue
@@ -290,7 +373,7 @@ def apply_chat_assignments(
         # 4. Placement topic / practice assignment
         if re.search(r"\b(?:placement|dsa|aptitude|sql|core\s*cs|coding|hr|communication|arrays?|trees?|graphs?|dp)\b", lower) and not matched_course:
             mins = _parse_minutes(clause, default=45)
-            due = _parse_due_date(clause, ref_date)
+            due = _clause_due(clause)
             cat = _infer_placement_category(clause)
             title, overflow_notes = _clean_task_title(clause, f"Placement {cat.upper()} practice")
             topic_name = title[:140]
@@ -315,9 +398,9 @@ def apply_chat_assignments(
                         title=title,
                         course_category="placement",
                         due_date=due,
-                        priority=_parse_priority(clause),
+                        priority=_clause_priority(clause),
                         estimated_minutes=mins,
-                        recurrence=_parse_recurrence(clause),
+                        recurrence=_clause_recurrence(clause),
                         notes=overflow_notes,
                     ),
                 )
@@ -329,14 +412,20 @@ def apply_chat_assignments(
                     "kind": "placement",
                     "summary": f"Assigned placement task #{task.id}: {task.title} ({mins}m, due {due.isoformat()})",
                     "route": "/placement",
+                    "task_id": task.id,
+                    "title": task.title,
+                    "course_category": task.course_category,
+                    "due_date": task.due_date,
+                    "estimated_minutes": task.estimated_minutes,
+                    "status": task.status,
                 }
             )
             continue
 
-        # 5. Study or general task assignment
-        if matched_course or re.search(r"\b(?:study|revise|revision|learn|unit\s*\d|task|tasks|todo)\b", lower):
+        # 5. Study or general task assignment (including arbitrary list items when in list mode)
+        if matched_course or is_list_mode or re.search(r"\b(?:study|revise|revision|learn|unit\s*\d|task|tasks|todo|checklist)\b", lower):
             mins = _parse_minutes(clause, default=45)
-            due = _parse_due_date(clause, ref_date)
+            due = _clause_due(clause)
             category = matched_course or ("study" if re.search(r"\b(?:study|revise|revision|learn)\b", lower) else "general")
             fallback = f"Study {matched_course}" if matched_course else "Study task"
             title, overflow_notes = _clean_task_title(clause, fallback)
@@ -347,9 +436,9 @@ def apply_chat_assignments(
                         title=title,
                         course_category=category,
                         due_date=due,
-                        priority=_parse_priority(clause),
+                        priority=_clause_priority(clause),
                         estimated_minutes=mins,
-                        recurrence=_parse_recurrence(clause),
+                        recurrence=_clause_recurrence(clause),
                         notes=overflow_notes,
                     ),
                 )
@@ -363,6 +452,12 @@ def apply_chat_assignments(
                     "kind": kind,
                     "summary": f"Assigned [{category}] Task #{task.id}: {task.title} ({mins}m, due {due.isoformat()})",
                     "route": route,
+                    "task_id": task.id,
+                    "title": task.title,
+                    "course_category": task.course_category,
+                    "due_date": task.due_date,
+                    "estimated_minutes": task.estimated_minutes,
+                    "status": task.status,
                 }
             )
 

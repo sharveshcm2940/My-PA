@@ -128,6 +128,12 @@ export interface ChatAssignedAction {
   kind: string;
   summary: string;
   route: string;
+  task_id?: number;
+  title?: string;
+  course_category?: string;
+  due_date?: string | null;
+  estimated_minutes?: number;
+  status?: TaskStatus;
 }
 
 export interface ChatMessageRead {

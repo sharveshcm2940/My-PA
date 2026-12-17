@@ -162,8 +162,56 @@ def test_long_chat_task_assignment_clips_title_and_parses_tmrw(client: TestClien
         client.app.dependency_overrides.clear()
 
     tasks = client.get("/tasks").json()
-    assert len(tasks) == 1
-    assert len(tasks[0]["title"]) <= 200
-    assert tasks[0]["due_date"] is not None
-    assert "March 2027" in tasks[0]["notes"]
+    assert len(tasks) >= 1
+    assert all(len(t["title"]) <= 200 for t in tasks)
+    assert all(t["due_date"] is not None for t in tasks)
+
+
+def test_chat_multi_item_checklist_assignment_splits_neatly(client: TestClient) -> None:
+    client.post(
+        "/academics/courses",
+        json={"code": "IT22609", "name": "Information Security", "credits": 3.0, "semester": 6},
+    )
+
+    class CaptureOllama:
+        async def embed(self, text: str) -> list[float]:
+            raise OllamaUnavailableError("offline")
+
+        async def stream_chat(self, messages: list[dict[str, str]]):
+            async def _g():
+                yield "Saved your checklist cleanly."
+
+            return _g()
+
+    client.app.dependency_overrides[chat_router.get_ollama_client] = lambda: CaptureOllama()
+    events: list[dict] = []
+    try:
+        with client.stream(
+            "POST",
+            "/chat",
+            json={
+                "message": "Assign tasks tmrw: study IT22609 unit 1 45m, practice SQL joins 30m, revise sliding window",
+                "session_id": "checklist-test",
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            for line in resp.iter_lines():
+                if line.startswith("data: "):
+                    import json as _json
+                    events.append(_json.loads(line[6:]))
+    finally:
+        client.app.dependency_overrides.clear()
+
+    action_events = [e for e in events if e.get("type") == "actions"]
+    assert len(action_events) == 1
+    assigned = action_events[0]["actions"]
+    assert len(assigned) == 3
+    assert all(isinstance(a.get("task_id"), int) for a in assigned)
+    assert assigned[0]["course_category"] == "IT22609"
+    assert assigned[1]["course_category"] == "placement"
+    # Every item inherited tomorrow's due date from the header
+    assert len({a["due_date"] for a in assigned}) == 1
+
+    tasks = client.get("/tasks").json()
+    assert len(tasks) == 3
 

@@ -864,13 +864,22 @@ async def prepare_and_stream_chat(
         conversation_summary=rolling_summary,
     )
     if assigned_actions:
+        checklist_lines = []
+        for a in assigned_actions:
+            if a.get("task_id"):
+                checklist_lines.append(
+                    f"- [ ] {a['title']} ({a.get('course_category', 'general')}, {a.get('estimated_minutes', 45)}m, due {a.get('due_date') or 'today'})"
+                )
+            else:
+                checklist_lines.append(f"- [{a['kind']}] {a['summary']}")
         sections.insert(
             2,
             (
                 "ASSIGNED_ACTIONS",
                 0,
                 "[ASSIGNED JUST NOW BY THIS CHAT MESSAGE]\n"
-                + "\n".join(f"- [{a['kind']}] {a['summary']}" for a in assigned_actions),
+                "Confirm this exact saved checklist clearly with `- [ ]` checkboxes:\n"
+                + "\n".join(checklist_lines),
             ),
         )
 
