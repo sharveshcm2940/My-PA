@@ -72,7 +72,9 @@ export interface SemesterRecordItem {
   id: number;
   semester: number;
   total_credits: number;
+  earned_credits: number | null;
   sgpa: number;
+  cumulative_cgpa: number | null;
   status: 'completed' | 'in_progress';
   notes: string;
 }
@@ -80,8 +82,48 @@ export interface SemesterRecordItem {
 export interface SemesterBreakdown {
   semester: number;
   credits: number;
+  earned_credits: number | null;
   sgpa: number;
+  cumulative_cgpa: number | null;
   source: string;
+}
+
+export interface InternalMarksEntryItem {
+  id: number;
+  session_label: string;
+  semester: number;
+  course_code: string;
+  course_name: string;
+  cat1: number | null;
+  assign1: number | null;
+  cat2: number | null;
+  assign2: number | null;
+  cat3: number | null;
+  assign3: number | null;
+  model_exam: number | null;
+  subid: number;
+  courseno: string;
+  cat_avg_50: number | null;
+  assign_avg_50: number | null;
+  fa_out_of_40: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InternalMarksPayload {
+  session_label?: string;
+  semester: number;
+  course_code: string;
+  course_name: string;
+  cat1?: number | null;
+  assign1?: number | null;
+  cat2?: number | null;
+  assign2?: number | null;
+  cat3?: number | null;
+  assign3?: number | null;
+  model_exam?: number | null;
+  subid?: number;
+  courseno?: string;
 }
 
 export interface CGPASummary {
@@ -457,8 +499,51 @@ export const academicsApi = {
     apiFetch<AssessmentItem>(`/academics/assessments/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteAssessment: (id: number) => apiFetch<null>(`/academics/assessments/${id}`, { method: 'DELETE' }),
   getSemesters: () => apiFetch<SemesterRecordItem[]>('/academics/semesters'),
-  createSemester: (payload: { semester: number; total_credits: number; sgpa: number; status?: 'completed' | 'in_progress' }) =>
-    apiFetch<SemesterRecordItem>('/academics/semesters', { method: 'POST', body: JSON.stringify(payload) }),
+  createSemester: (payload: {
+    semester: number;
+    total_credits: number;
+    earned_credits?: number | null;
+    sgpa: number;
+    cumulative_cgpa?: number | null;
+    status?: 'completed' | 'in_progress';
+    notes?: string;
+  }) => apiFetch<SemesterRecordItem>('/academics/semesters', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSemester: (
+    semester: number,
+    payload: {
+      total_credits?: number;
+      earned_credits?: number | null;
+      sgpa?: number;
+      cumulative_cgpa?: number | null;
+      status?: 'completed' | 'in_progress';
+      notes?: string;
+    },
+  ) =>
+    apiFetch<SemesterRecordItem>(`/academics/semesters/${semester}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSemester: (semester: number) =>
+    apiFetch<null>(`/academics/semesters/${semester}`, { method: 'DELETE' }),
+  listInternalMarks: (params?: { semester?: number; session_label?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.semester !== undefined) qs.set('semester', String(params.semester));
+    if (params?.session_label) qs.set('session_label', params.session_label);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<InternalMarksEntryItem[]>(`/academics/internals${suffix}`);
+  },
+  upsertInternalMarks: (payload: InternalMarksPayload) =>
+    apiFetch<InternalMarksEntryItem>('/academics/internals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateInternalMarks: (id: number, payload: Partial<InternalMarksPayload>) =>
+    apiFetch<InternalMarksEntryItem>(`/academics/internals/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteInternalMarks: (id: number) =>
+    apiFetch<null>(`/academics/internals/${id}`, { method: 'DELETE' }),
   getCgpaSummary: () => apiFetch<CGPASummary>('/academics/cgpa'),
   getGradingScale: () => apiFetch<GradingBand[]>('/academics/grading-scale'),
   updateGradingScale: (bands: GradingBand[]) =>

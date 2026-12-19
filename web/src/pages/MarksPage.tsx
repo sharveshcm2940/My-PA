@@ -19,6 +19,7 @@ import {
   SkeletonCard,
   StampBadge,
 } from '../components/ui';
+import { InternalMarksLedger, SemesterResultsLedger } from '../components/AcademicLedgers';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiError } from '../lib/api';
@@ -30,6 +31,8 @@ import {
   type CourseDetailItem,
   type EndSemTargetsResponse,
   type GradingBand,
+  type InternalMarksEntryItem,
+  type SemesterRecordItem,
 } from '../lib/phase4Api';
 
 const MARKS_CACHE_KEY = 'sensei_marks_cache_v3';
@@ -201,6 +204,8 @@ export function MarksPage() {
   const [courses, setCourses] = useState<CourseDetailItem[]>([]);
   const [assessments, setAssessments] = useState<AssessmentItem[]>([]);
   const [scale, setScale] = useState<GradingBand[]>([]);
+  const [semesterRecords, setSemesterRecords] = useState<SemesterRecordItem[]>([]);
+  const [internalMarks, setInternalMarks] = useState<InternalMarksEntryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
@@ -241,16 +246,20 @@ export function MarksPage() {
     setError('');
     setOfflineCached(false);
     try {
-      const [cgpaRes, courseRows, assessRows, scaleRows] = await Promise.all([
+      const [cgpaRes, courseRows, assessRows, scaleRows, semRows, internalRows] = await Promise.all([
         academicsApi.getCgpaSummary(),
         academicsApi.listCourses(),
         academicsApi.getAssessments(),
         academicsApi.getGradingScale(),
+        academicsApi.getSemesters().catch(() => []),
+        academicsApi.listInternalMarks().catch(() => []),
       ]);
       setSummary(cgpaRes);
       setCourses(courseRows);
       setAssessments(assessRows);
       setScale(scaleRows);
+      setSemesterRecords(semRows);
+      setInternalMarks(internalRows);
 
       const activeSemesters = Array.from(new Set(courseRows.map((c) => c.semester))).sort((a, b) => b - a);
       if (activeSemesters.length > 0) setCalcSemester(activeSemesters[0]);
@@ -259,7 +268,14 @@ export function MarksPage() {
 
       localStorage.setItem(
         MARKS_CACHE_KEY,
-        JSON.stringify({ summary: cgpaRes, courses: courseRows, assessments: assessRows, scale: scaleRows }),
+        JSON.stringify({
+          summary: cgpaRes,
+          courses: courseRows,
+          assessments: assessRows,
+          scale: scaleRows,
+          semesterRecords: semRows,
+          internalMarks: internalRows,
+        }),
       );
     } catch (err) {
       const raw = localStorage.getItem(MARKS_CACHE_KEY);
@@ -270,11 +286,15 @@ export function MarksPage() {
             courses: CourseDetailItem[];
             assessments: AssessmentItem[];
             scale: GradingBand[];
+            semesterRecords?: SemesterRecordItem[];
+            internalMarks?: InternalMarksEntryItem[];
           };
           setSummary(cached.summary);
           setCourses(cached.courses);
           setAssessments(cached.assessments);
           setScale(cached.scale);
+          setSemesterRecords(cached.semesterRecords ?? []);
+          setInternalMarks(cached.internalMarks ?? []);
           setOfflineCached(true);
         } catch {
           setError("You're offline and no saved marks snapshot is cached yet.");
@@ -917,6 +937,19 @@ export function MarksPage() {
           </div>
         )}
       </PaperCard>
+
+      <SemesterResultsLedger
+        semesters={semesterRecords}
+        cgpaSummary={summary}
+        targetCgpa={user?.target_cgpa ?? null}
+        onChanged={loadAll}
+      />
+
+      <InternalMarksLedger
+        entries={internalMarks}
+        defaultSemester={5}
+        onChanged={loadAll}
+      />
     </div>
   );
 }

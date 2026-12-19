@@ -28,6 +28,9 @@ from app.schemas.academics import (
     EndSemTargetsRequest,
     EndSemTargetsResponse,
     GradingBand,
+    InternalMarksEntryCreate,
+    InternalMarksEntryRead,
+    InternalMarksEntryUpdate,
     SemesterBreakdown,
     SemesterRecordCreate,
     SemesterRecordRead,
@@ -84,6 +87,202 @@ def get_grading_scale(conn: sqlite3.Connection) -> list[GradingBand]:
         )
         for r in rows
     ]
+
+
+def _internal_row_to_read(row: sqlite3.Row) -> InternalMarksEntryRead:
+    cats = [float(row[k]) for k in ("cat1", "cat2", "cat3") if row[k] is not None]
+    assigns = [float(row[k]) for k in ("assign1", "assign2", "assign3") if row[k] is not None]
+    cat_avg_50 = _round_half_up(sum(cats) / len(cats), 2) if cats else None
+    assign_avg_50 = _round_half_up(sum(assigns) / len(assigns), 2) if assigns else None
+
+    fa_out_of_40: float | None = None
+    if int(row["subid"]) == 1:
+        cycle_scores: list[float] = []
+        for cat_key, assign_key in (("cat1", "assign1"), ("cat2", "assign2"), ("cat3", "assign3")):
+            c_val = row[cat_key]
+            a_val = row[assign_key]
+            if c_val is not None or a_val is not None:
+                c_num = float(c_val) if c_val is not None else 0.0
+                a_num = float(a_val) if a_val is not None else 0.0
+                cycle_scores.append(0.70 * c_num + 0.30 * a_num)
+        if cycle_scores:
+            fa_out_of_40 = _round_half_up((sum(cycle_scores) / (50.0 * len(cycle_scores))) * 40.0, 1)
+
+    return InternalMarksEntryRead(
+        id=int(row["id"]),
+        session_label=str(row["session_label"]),
+        semester=int(row["semester"]),
+        course_code=str(row["course_code"]),
+        course_name=str(row["course_name"]),
+        cat1=float(row["cat1"]) if row["cat1"] is not None else None,
+        assign1=float(row["assign1"]) if row["assign1"] is not None else None,
+        cat2=float(row["cat2"]) if row["cat2"] is not None else None,
+        assign2=float(row["assign2"]) if row["assign2"] is not None else None,
+        cat3=float(row["cat3"]) if row["cat3"] is not None else None,
+        assign3=float(row["assign3"]) if row["assign3"] is not None else None,
+        model_exam=float(row["model_exam"]) if row["model_exam"] is not None else None,
+        subid=int(row["subid"]),
+        courseno=str(row["courseno"] or ""),
+        cat_avg_50=cat_avg_50,
+        assign_avg_50=assign_avg_50,
+        fa_out_of_40=fa_out_of_40,
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def list_internal_marks(
+    conn: sqlite3.Connection,
+    *,
+    semester: int | None = None,
+    session_label: str | None = None,
+) -> list[InternalMarksEntryRead]:
+    clauses: list[str] = []
+    params: list[object] = []
+    if semester is not None:
+        clauses.append("semester = ?")
+        params.append(semester)
+    if session_label is not None and session_label.strip():
+        clauses.append("UPPER(session_label) = ?")
+        params.append(session_label.strip().upper())
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        f"""
+        SELECT * FROM internal_marks_entries
+        {where_sql}
+        ORDER BY semester DESC, session_label DESC, subid ASC, CAST(NULLIF(courseno, '') AS INTEGER) ASC, id ASC
+        """,
+        params,
+    ).fetchall()
+    return [_internal_row_to_read(r) for r in rows]
+
+
+def upsert_internal_marks(
+    conn: sqlite3.Connection, payload: InternalMarksEntryCreate
+) -> InternalMarksEntryRead:
+    now = _utc_now_iso()
+    session_clean = payload.session_label.strip().upper()
+    code_clean = payload.course_code.strip().upper()
+    name_clean = payload.course_name.strip()
+    courseno_clean = payload.courseno.strip()
+
+    existing = conn.execute(
+        """
+        SELECT id FROM internal_marks_entries
+        WHERE semester = ? AND UPPER(course_code) = ?
+        """,
+        (payload.semester, code_clean),
+    ).fetchone()
+
+    if existing is None:
+        cur = conn.execute(
+            """
+            INSERT INTO internal_marks_entries (
+                session_label, semester, course_code, course_name,
+                cat1, assign1, cat2, assign2, cat3, assign3, model_exam,
+                subid, courseno, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_clean,
+                payload.semester,
+                code_clean,
+                name_clean,
+                payload.cat1,
+                payload.assign1,
+                payload.cat2,
+                payload.assign2,
+                payload.cat3,
+                payload.assign3,
+                payload.model_exam,
+                payload.subid,
+                courseno_clean,
+                now,
+                now,
+            ),
+        )
+        row_id = int(cur.lastrowid)
+    else:
+        row_id = int(existing["id"])
+        conn.execute(
+            """
+            UPDATE internal_marks_entries
+            SET session_label = ?, course_name = ?, cat1 = ?, assign1 = ?, cat2 = ?, assign2 = ?,
+                cat3 = ?, assign3 = ?, model_exam = ?, subid = ?, courseno = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                session_clean,
+                name_clean,
+                payload.cat1,
+                payload.assign1,
+                payload.cat2,
+                payload.assign2,
+                payload.cat3,
+                payload.assign3,
+                payload.model_exam,
+                payload.subid,
+                courseno_clean,
+                now,
+                row_id,
+            ),
+        )
+    row = conn.execute("SELECT * FROM internal_marks_entries WHERE id = ?", (row_id,)).fetchone()
+    assert row is not None
+    return _internal_row_to_read(row)
+
+
+def update_internal_marks(
+    conn: sqlite3.Connection, entry_id: int, payload: InternalMarksEntryUpdate
+) -> InternalMarksEntryRead:
+    existing = conn.execute(
+        "SELECT * FROM internal_marks_entries WHERE id = ?", (entry_id,)
+    ).fetchone()
+    if existing is None:
+        raise NotFoundError(f"Internal marks entry {entry_id} not found.")
+
+    fields = payload.model_dump(exclude_unset=True)
+    if not fields:
+        return _internal_row_to_read(existing)
+
+    conn.execute(
+        """
+        UPDATE internal_marks_entries
+        SET session_label = ?, semester = ?, course_code = ?, course_name = ?,
+            cat1 = ?, assign1 = ?, cat2 = ?, assign2 = ?, cat3 = ?, assign3 = ?,
+            model_exam = ?, subid = ?, courseno = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            fields["session_label"].strip().upper() if "session_label" in fields and fields["session_label"] is not None else existing["session_label"],
+            fields.get("semester", existing["semester"]),
+            fields["course_code"].strip().upper() if "course_code" in fields and fields["course_code"] is not None else existing["course_code"],
+            fields["course_name"].strip() if "course_name" in fields and fields["course_name"] is not None else existing["course_name"],
+            fields["cat1"] if "cat1" in fields else existing["cat1"],
+            fields["assign1"] if "assign1" in fields else existing["assign1"],
+            fields["cat2"] if "cat2" in fields else existing["cat2"],
+            fields["assign2"] if "assign2" in fields else existing["assign2"],
+            fields["cat3"] if "cat3" in fields else existing["cat3"],
+            fields["assign3"] if "assign3" in fields else existing["assign3"],
+            fields["model_exam"] if "model_exam" in fields else existing["model_exam"],
+            fields.get("subid", existing["subid"]),
+            fields["courseno"].strip() if "courseno" in fields and fields["courseno"] is not None else existing["courseno"],
+            _utc_now_iso(),
+            entry_id,
+        ),
+    )
+    updated = conn.execute(
+        "SELECT * FROM internal_marks_entries WHERE id = ?", (entry_id,)
+    ).fetchone()
+    assert updated is not None
+    return _internal_row_to_read(updated)
+
+
+def delete_internal_marks(conn: sqlite3.Connection, entry_id: int) -> None:
+    cur = conn.execute("DELETE FROM internal_marks_entries WHERE id = ?", (entry_id,))
+    if cur.rowcount == 0:
+        raise NotFoundError(f"Internal marks entry {entry_id} not found.")
 
 
 def update_grading_scale(conn: sqlite3.Connection, bands: Sequence[GradingBand]) -> list[GradingBand]:
@@ -194,6 +393,13 @@ def _format_gpa(value: float) -> str:
     return txt
 
 
+def _row_get(row: Mapping[str, object], key: str, default: object = None) -> object:
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
+
 def compute_cgpa_summary(
     semester_records: Sequence[Mapping[str, object]],
     courses: Sequence[Mapping[str, object]],
@@ -210,9 +416,16 @@ def compute_cgpa_summary(
     breakdowns: list[SemesterBreakdown] = []
 
     recorded_semesters: set[int] = set()
+    latest_explicit_cum_cgpa: float | None = None
     for rec in sorted(semester_records, key=lambda r: int(r["semester"])):
         sem = int(rec["semester"])
         credits = float(rec["total_credits"])
+        raw_earned = _row_get(rec, "earned_credits")
+        earned_credits = (
+            round(float(raw_earned), 2)
+            if raw_earned is not None
+            else (round(credits, 2) if rec["status"] == "completed" else 0.0)
+        )
         sgpa = float(rec["sgpa"])
         recorded_semesters.add(sem)
 
@@ -222,11 +435,23 @@ def compute_cgpa_summary(
         projected_points += credits * sgpa
         projected_credits += credits
 
+        raw_cum = _row_get(rec, "cumulative_cgpa")
+        if raw_cum is not None:
+            cum_cgpa = round(float(raw_cum), 3)
+            if rec["status"] == "completed":
+                latest_explicit_cum_cgpa = cum_cgpa
+        elif rec["status"] == "completed" and recorded_credits > 0:
+            cum_cgpa = _round_half_up(recorded_points / recorded_credits, 3)
+        else:
+            cum_cgpa = None
+
         breakdowns.append(
             SemesterBreakdown(
                 semester=sem,
                 credits=round(credits, 2),
+                earned_credits=earned_credits,
                 sgpa=round(sgpa, 3),
+                cumulative_cgpa=cum_cgpa,
                 source="semester_record",
             )
         )
@@ -323,11 +548,12 @@ def compute_cgpa_summary(
     projected_cgpa = _round_half_up(projected_points / projected_credits, 2) if projected_credits > 0 else None
     breakdowns.sort(key=lambda item: item.semester)
 
+    candidate_official = official_cgpa if official_cgpa is not None else latest_explicit_cum_cgpa
     resolved_official = (
-        round(float(official_cgpa), 3)
-        if official_cgpa is not None
+        round(float(candidate_official), 3)
+        if candidate_official is not None
         and recorded_cgpa_3dp is not None
-        and abs(float(official_cgpa) - recorded_cgpa_3dp) <= 0.05
+        and abs(float(candidate_official) - recorded_cgpa_3dp) <= 0.05
         else None
     )
 
@@ -955,16 +1181,25 @@ def get_saved_study_plan(conn: sqlite3.Connection, course_id: int) -> BackwardSt
 
 def create_semester_record(conn: sqlite3.Connection, payload: SemesterRecordCreate) -> SemesterRecordRead:
     now = _utc_now_iso()
+    earned = (
+        payload.earned_credits
+        if payload.earned_credits is not None
+        else (payload.total_credits if payload.status == "completed" else 0.0)
+    )
     try:
         cursor = conn.execute(
             """
-            INSERT INTO semester_records (semester, total_credits, sgpa, status, notes, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO semester_records (
+                semester, total_credits, earned_credits, sgpa, cumulative_cgpa, status, notes, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.semester,
                 payload.total_credits,
+                earned,
                 payload.sgpa,
+                payload.cumulative_cgpa,
                 payload.status,
                 payload.notes.strip(),
                 now,
@@ -996,12 +1231,14 @@ def update_semester_record(
     conn.execute(
         """
         UPDATE semester_records
-        SET total_credits = ?, sgpa = ?, status = ?, notes = ?, updated_at = ?
+        SET total_credits = ?, earned_credits = ?, sgpa = ?, cumulative_cgpa = ?, status = ?, notes = ?, updated_at = ?
         WHERE semester = ?
         """,
         (
             fields.get("total_credits", existing["total_credits"]),
+            fields.get("earned_credits", existing["earned_credits"]),
             fields.get("sgpa", existing["sgpa"]),
+            fields.get("cumulative_cgpa", existing["cumulative_cgpa"]),
             fields.get("status", existing["status"]),
             fields["notes"].strip() if "notes" in fields else existing["notes"],
             _utc_now_iso(),

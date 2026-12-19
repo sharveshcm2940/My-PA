@@ -29,6 +29,9 @@ from app.schemas.academics import (
     EndSemTargetsResponse,
     GradingBand,
     GradingScaleUpdate,
+    InternalMarksEntryCreate,
+    InternalMarksEntryRead,
+    InternalMarksEntryUpdate,
     SemesterRecordCreate,
     SemesterRecordRead,
     SemesterRecordUpdate,
@@ -315,3 +318,32 @@ def get_study_sessions(
     db: sqlite3.Connection = Depends(get_db),
 ) -> list[StudySessionRead]:
     return academics_service.list_study_sessions(db, course_id=course_id, limit=limit)
+
+
+@router.get("/internals", response_model=list[InternalMarksEntryRead])
+def list_internal_marks(
+    semester: int | None = Query(default=None, ge=1, le=16),
+    session_label: str | None = Query(default=None, max_length=32),
+    db: sqlite3.Connection = Depends(get_db),
+) -> list[InternalMarksEntryRead]:
+    return academics_service.list_internal_marks(db, semester=semester, session_label=session_label)
+
+
+@router.post("/internals", response_model=InternalMarksEntryRead, status_code=status.HTTP_201_CREATED)
+def upsert_internal_marks(
+    payload: InternalMarksEntryCreate, db: sqlite3.Connection = Depends(get_db)
+) -> InternalMarksEntryRead:
+    return academics_service.upsert_internal_marks(db, payload)
+
+
+@router.patch("/internals/{entry_id}", response_model=InternalMarksEntryRead)
+def update_internal_marks(
+    entry_id: int, payload: InternalMarksEntryUpdate, db: sqlite3.Connection = Depends(get_db)
+) -> InternalMarksEntryRead:
+    return academics_service.update_internal_marks(db, entry_id, payload)
+
+
+@router.delete("/internals/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_internal_marks(entry_id: int, db: sqlite3.Connection = Depends(get_db)) -> Response:
+    academics_service.delete_internal_marks(db, entry_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

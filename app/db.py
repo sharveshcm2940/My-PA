@@ -41,12 +41,36 @@ CREATE TABLE IF NOT EXISTS semester_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     semester INTEGER NOT NULL UNIQUE CHECK(semester >= 1 AND semester <= 16),
     total_credits REAL NOT NULL CHECK(total_credits > 0),
+    earned_credits REAL CHECK(earned_credits IS NULL OR earned_credits >= 0.0),
     sgpa REAL NOT NULL CHECK(sgpa >= 0.0 AND sgpa <= 10.0),
+    cumulative_cgpa REAL CHECK(cumulative_cgpa IS NULL OR (cumulative_cgpa >= 0.0 AND cumulative_cgpa <= 10.0)),
     status TEXT NOT NULL CHECK(status IN ('completed', 'in_progress')) DEFAULT 'completed',
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS internal_marks_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_label TEXT NOT NULL DEFAULT 'DEC-26',
+    semester INTEGER NOT NULL CHECK(semester >= 1 AND semester <= 16),
+    course_code TEXT NOT NULL,
+    course_name TEXT NOT NULL,
+    cat1 REAL CHECK(cat1 IS NULL OR (cat1 >= 0.0 AND cat1 <= 100.0)),
+    assign1 REAL CHECK(assign1 IS NULL OR (assign1 >= 0.0 AND assign1 <= 100.0)),
+    cat2 REAL CHECK(cat2 IS NULL OR (cat2 >= 0.0 AND cat2 <= 100.0)),
+    assign2 REAL CHECK(assign2 IS NULL OR (assign2 >= 0.0 AND assign2 <= 100.0)),
+    cat3 REAL CHECK(cat3 IS NULL OR (cat3 >= 0.0 AND cat3 <= 100.0)),
+    assign3 REAL CHECK(assign3 IS NULL OR (assign3 >= 0.0 AND assign3 <= 100.0)),
+    model_exam REAL CHECK(model_exam IS NULL OR (model_exam >= 0.0 AND model_exam <= 100.0)),
+    subid INTEGER NOT NULL DEFAULT 1,
+    courseno TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(semester, course_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_internal_marks_sem ON internal_marks_entries(semester, id);
 
 CREATE TABLE IF NOT EXISTS courses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -532,6 +556,13 @@ def _migrate_tables(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute("PRAGMA foreign_keys = ON;")
+
+    sem_cols = {row["name"] for row in conn.execute("PRAGMA table_info(semester_records)").fetchall()}
+    if sem_cols:
+        if "earned_credits" not in sem_cols:
+            conn.execute("ALTER TABLE semester_records ADD COLUMN earned_credits REAL")
+        if "cumulative_cgpa" not in sem_cols:
+            conn.execute("ALTER TABLE semester_records ADD COLUMN cumulative_cgpa REAL")
 
     course_cols = {row["name"] for row in conn.execute("PRAGMA table_info(courses)").fetchall()}
     if "study_hours_estimate" not in course_cols:

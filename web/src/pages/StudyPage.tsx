@@ -23,14 +23,19 @@ import {
   StampBadge,
   TextareaField,
 } from '../components/ui';
+import { InternalMarksLedger, SemesterResultsLedger } from '../components/AcademicLedgers';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiError } from '../lib/api';
 import {
   academicsApi,
   type BackwardStudyPlanRead,
+  type CGPASummary,
   type CourseDetailItem,
   type CourseROIRank,
   type CourseTopicItem,
+  type InternalMarksEntryItem,
+  type SemesterRecordItem,
   type StudySessionItem,
   type StudySessionMode,
   type TeachingSessionRead,
@@ -68,9 +73,10 @@ function getStudyStage(masteryLevel: number): StudyStage {
   return 'to_study';
 }
 
-const STUDY_CACHE_KEY = 'sensei_study_cache_v3';
+const STUDY_CACHE_KEY = 'sensei_study_cache_v4';
 
 export function StudyPage() {
+  const { user } = useAuth();
   const { pushToast } = useToast();
 
   const [courses, setCourses] = useState<CourseDetailItem[]>([]);
@@ -79,6 +85,10 @@ export function StudyPage() {
   const [dueReviews, setDueReviews] = useState<WeakPointItem[]>([]);
   const [allWeakPoints, setAllWeakPoints] = useState<WeakPointItem[]>([]);
   const [sessions, setSessions] = useState<StudySessionItem[]>([]);
+  const [internalMarks, setInternalMarks] = useState<InternalMarksEntryItem[]>([]);
+  const [semesterRecords, setSemesterRecords] = useState<SemesterRecordItem[]>([]);
+  const [cgpaSummary, setCgpaSummary] = useState<CGPASummary | null>(null);
+  const [studySection, setStudySection] = useState<'all' | 'records' | 'units'>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
@@ -121,12 +131,15 @@ export function StudyPage() {
     setError('');
     setOfflineCached(false);
     try {
-      const [courseRows, roiRows, dueRows, weakRows, sessionRows] = await Promise.all([
+      const [courseRows, roiRows, dueRows, weakRows, sessionRows, internalRows, semRows, cgpaRes] = await Promise.all([
         academicsApi.listCourses(),
         academicsApi.rankRoi().catch(() => []),
         academicsApi.getDueReviews().catch(() => []),
         academicsApi.getAllWeakPoints().catch(() => []),
         academicsApi.listStudySessions().catch(() => []),
+        academicsApi.listInternalMarks().catch(() => []),
+        academicsApi.getSemesters().catch(() => []),
+        academicsApi.getCgpaSummary().catch(() => null),
       ]);
       const topicEntries = await Promise.all(
         courseRows.map(async (c) => [c.id, await academicsApi.listTopics(c.id).catch(() => [])] as const),
@@ -138,6 +151,9 @@ export function StudyPage() {
       setDueReviews(dueRows);
       setAllWeakPoints(weakRows);
       setSessions(sessionRows);
+      setInternalMarks(internalRows);
+      setSemesterRecords(semRows);
+      setCgpaSummary(cgpaRes);
 
       if (courseRows.length > 0) {
         setNewTopicCourseId((prev) => prev || courseRows[0].id);
@@ -152,6 +168,9 @@ export function StudyPage() {
           topicsMap: nextTopics,
           dueReviews: dueRows,
           sessions: sessionRows,
+          internalMarks: internalRows,
+          semesterRecords: semRows,
+          cgpaSummary: cgpaRes,
         }),
       );
     } catch (err) {
@@ -164,12 +183,18 @@ export function StudyPage() {
             topicsMap: Record<number, CourseTopicItem[]>;
             dueReviews: WeakPointItem[];
             sessions: StudySessionItem[];
+            internalMarks?: InternalMarksEntryItem[];
+            semesterRecords?: SemesterRecordItem[];
+            cgpaSummary?: CGPASummary | null;
           };
           setCourses(cached.courses);
           setRoiRanks(cached.roiRanks);
           setTopicsMap(cached.topicsMap);
           setDueReviews(cached.dueReviews);
           setSessions(cached.sessions);
+          setInternalMarks(cached.internalMarks ?? []);
+          setSemesterRecords(cached.semesterRecords ?? []);
+          setCgpaSummary(cached.cgpaSummary ?? null);
           setOfflineCached(true);
         } catch {
           setError("You're offline and no cached study notes exist yet.");
@@ -434,7 +459,48 @@ export function StudyPage() {
         </div>
       )}
 
-      {courses.length === 0 ? (
+      {/* Study View Switcher */}
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Study sections">
+        {(
+          [
+            { key: 'all', label: 'All Study (Internals + Results + Units)' },
+            { key: 'records', label: 'Internals & Semester Graph' },
+            { key: 'units', label: 'Syllabus Units & Focus Timer' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setStudySection(tab.key)}
+            className={`press-feedback rounded-[6px] border-[1.5px] px-3 py-1.5 text-xs font-semibold ${
+              studySection === tab.key
+                ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink)] hover:border-[var(--color-ink)]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {studySection !== 'units' && (
+        <div className="flex flex-col gap-6">
+          <InternalMarksLedger
+            entries={internalMarks}
+            defaultSemester={5}
+            onChanged={loadStudyData}
+          />
+          <SemesterResultsLedger
+            semesters={semesterRecords}
+            cgpaSummary={cgpaSummary}
+            targetCgpa={user?.target_cgpa ?? null}
+            onChanged={loadStudyData}
+          />
+        </div>
+      )}
+
+      {studySection !== 'records' && (
+        courses.length === 0 ? (
         <PaperCard padding="lg" className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
           <BookStackDoodle className="h-24 w-24 shrink-0" />
           <div className="flex-1">
@@ -1109,6 +1175,7 @@ export function StudyPage() {
           </div>
         </div>
         </>
+        )
       )}
     </div>
   );

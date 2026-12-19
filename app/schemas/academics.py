@@ -16,14 +16,18 @@ AssessmentStatus = Literal["upcoming", "completed", "missed"]
 class SemesterRecordCreate(BaseModel):
     semester: int = Field(..., ge=1, le=16)
     total_credits: float = Field(..., gt=0.0, le=300.0)
+    earned_credits: float | None = Field(default=None, ge=0.0, le=300.0)
     sgpa: float = Field(..., ge=0.0, le=10.0)
+    cumulative_cgpa: float | None = Field(default=None, ge=0.0, le=10.0)
     status: SemesterStatus = "completed"
     notes: str = Field(default="", max_length=1000)
 
 
 class SemesterRecordUpdate(BaseModel):
     total_credits: float | None = Field(default=None, gt=0.0, le=300.0)
+    earned_credits: float | None = Field(default=None, ge=0.0, le=300.0)
     sgpa: float | None = Field(default=None, ge=0.0, le=10.0)
+    cumulative_cgpa: float | None = Field(default=None, ge=0.0, le=10.0)
     status: SemesterStatus | None = None
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -32,7 +36,9 @@ class SemesterRecordRead(BaseModel):
     id: int
     semester: int
     total_credits: float
+    earned_credits: float | None = None
     sgpa: float
+    cumulative_cgpa: float | None = None
     status: SemesterStatus
     notes: str
     created_at: str
@@ -129,7 +135,9 @@ class AssessmentRead(BaseModel):
 class SemesterBreakdown(BaseModel):
     semester: int
     credits: float
+    earned_credits: float | None = None
     sgpa: float
+    cumulative_cgpa: float | None = None
     source: Literal["semester_record", "courses_explicit", "courses_projected"]
 
 
@@ -387,3 +395,57 @@ class StudySessionRead(BaseModel):
     mode: StudySessionMode
     notes: str
     logged_at: str
+
+
+class InternalMarksEntryCreate(BaseModel):
+    session_label: str = Field(default="DEC-26", min_length=1, max_length=32)
+    semester: int = Field(..., ge=1, le=16)
+    course_code: str = Field(..., min_length=1, max_length=32)
+    course_name: str = Field(..., min_length=1, max_length=200)
+    cat1: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign1: float | None = Field(default=None, ge=0.0, le=100.0)
+    cat2: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign2: float | None = Field(default=None, ge=0.0, le=100.0)
+    cat3: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign3: float | None = Field(default=None, ge=0.0, le=100.0)
+    model_exam: float | None = Field(default=None, ge=0.0, le=100.0)
+    subid: int = Field(default=1, ge=1, le=10)
+    courseno: str = Field(default="", max_length=32)
+
+
+class InternalMarksEntryUpdate(BaseModel):
+    session_label: str | None = Field(default=None, min_length=1, max_length=32)
+    semester: int | None = Field(default=None, ge=1, le=16)
+    course_code: str | None = Field(default=None, min_length=1, max_length=32)
+    course_name: str | None = Field(default=None, min_length=1, max_length=200)
+    cat1: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign1: float | None = Field(default=None, ge=0.0, le=100.0)
+    cat2: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign2: float | None = Field(default=None, ge=0.0, le=100.0)
+    cat3: float | None = Field(default=None, ge=0.0, le=100.0)
+    assign3: float | None = Field(default=None, ge=0.0, le=100.0)
+    model_exam: float | None = Field(default=None, ge=0.0, le=100.0)
+    subid: int | None = Field(default=None, ge=1, le=10)
+    courseno: str | None = Field(default=None, max_length=32)
+
+
+class InternalMarksEntryRead(BaseModel):
+    id: int
+    session_label: str
+    semester: int
+    course_code: str
+    course_name: str
+    cat1: float | None = None
+    assign1: float | None = None
+    cat2: float | None = None
+    assign2: float | None = None
+    cat3: float | None = None
+    assign3: float | None = None
+    model_exam: float | None = None
+    subid: int
+    courseno: str
+    cat_avg_50: float | None = None
+    assign_avg_50: float | None = None
+    fa_out_of_40: float | None = None
+    created_at: str
+    updated_at: str

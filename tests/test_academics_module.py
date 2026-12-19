@@ -385,3 +385,120 @@ def test_svce_r2022_grading_scale_and_45_percent_fat_floor(client: TestClient) -
     ).json()
     assert target_c["courses"][0]["needed_endsem_marks"] == 45.0
     assert "45% end-sem pass floor" in target_c["courses"][0]["working"]
+
+
+def test_semester_records_earned_credits_and_cumulative_cgpa(client: TestClient) -> None:
+    """Verify earned_credits and official cumulative_cgpa persistence and CGPA summary output."""
+    rows = [
+        {"semester": 1, "total_credits": 23.5, "earned_credits": 23.5, "sgpa": 6.766, "cumulative_cgpa": 6.766},
+        {"semester": 2, "total_credits": 23.0, "earned_credits": 23.0, "sgpa": 7.043, "cumulative_cgpa": 6.903},
+        {"semester": 3, "total_credits": 20.5, "earned_credits": 20.5, "sgpa": 7.073, "cumulative_cgpa": 6.960},
+        {"semester": 4, "total_credits": 22.0, "earned_credits": 22.0, "sgpa": 7.409, "cumulative_cgpa": 7.070},
+        {"semester": 5, "total_credits": 23.0, "earned_credits": 23.0, "sgpa": 7.239, "cumulative_cgpa": 7.100},
+    ]
+    for item in rows:
+        resp = client.post("/academics/semesters", json=item)
+        assert resp.status_code == 201
+        body = resp.json()
+        assert body["earned_credits"] == item["earned_credits"]
+        assert body["cumulative_cgpa"] == item["cumulative_cgpa"]
+
+    # Update Sem 5 and confirm PATCH updates earned_credits cleanly
+    patched = client.patch("/academics/semesters/5", json={"sgpa": 7.25, "cumulative_cgpa": 7.102})
+    assert patched.status_code == 200
+    assert patched.json()["sgpa"] == 7.25
+
+    summary = client.get("/academics/cgpa").json()
+    assert summary["completed_credits"] == 112.0
+    assert summary["official_cgpa"] == 7.102
+    assert len(summary["semesters"]) == 5
+    assert summary["semesters"][4]["earned_credits"] == 23.0
+    assert summary["semesters"][4]["cumulative_cgpa"] == 7.102
+
+
+def test_internal_marks_ledger_crud_and_svce_fa_40(client: TestClient) -> None:
+    """Verify /academics/internals CRUD, SVCE 70/30 FA/40 theory calculation, and lab rows."""
+    theory = client.post(
+        "/academics/internals",
+        json={
+            "session_label": "DEC-26",
+            "semester": 5,
+            "course_code": "IT22041",
+            "course_name": "Data Science Using Python",
+            "cat1": 34.0,
+            "assign1": 49.0,
+            "cat2": 31.0,
+            "assign2": 49.0,
+            "cat3": 32.0,
+            "assign3": 50.0,
+            "model_exam": None,
+            "subid": 1,
+            "courseno": "7158",
+        },
+    )
+    assert theory.status_code == 201
+    t_body = theory.json()
+    # (0.7*34 + 0.3*49) + (0.7*31 + 0.3*49) + (0.7*32 + 0.3*50) = 38.5 + 36.4 + 37.4 = 112.3
+    # (112.3 / 150) * 40 = 29.9467 -> 29.9
+    assert t_body["fa_out_of_40"] == 29.9
+    assert t_body["cat_avg_50"] == 32.33
+    assert t_body["assign_avg_50"] == 49.33
+
+    lab = client.post(
+        "/academics/internals",
+        json={
+            "session_label": "DEC-26",
+            "semester": 5,
+            "course_code": "HS22511",
+            "course_name": "Interview and Career Skills Laboratory",
+            "cat1": 41.0,
+            "cat2": 43.0,
+            "cat3": 45.0,
+            "model_exam": 95.0,
+            "subid": 2,
+            "courseno": "7576",
+        },
+    )
+    assert lab.status_code == 201
+    l_body = lab.json()
+    assert l_body["fa_out_of_40"] is None
+    assert l_body["cat_avg_50"] == 43.0
+    assert l_body["model_exam"] == 95.0
+
+    # Upsert updates existing subject code in same semester cleanly
+    upserted = client.post(
+        "/academics/internals",
+        json={
+            "session_label": "DEC-26",
+            "semester": 5,
+            "course_code": "IT22041",
+            "course_name": "Data Science Using Python",
+            "cat1": 40.0,
+            "assign1": 50.0,
+            "cat2": 40.0,
+            "assign2": 50.0,
+            "cat3": 40.0,
+            "assign3": 50.0,
+            "subid": 1,
+            "courseno": "7158",
+        },
+    )
+    assert upserted.status_code == 201
+    assert upserted.json()["id"] == t_body["id"]
+
+    # Partial PATCH + clearing optional field to None
+    patched = client.patch(
+        f"/academics/internals/{l_body['id']}",
+        json={"cat1": 44.0, "model_exam": None},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["cat1"] == 44.0
+    assert patched.json()["model_exam"] is None
+
+    listing = client.get("/academics/internals?semester=5&session_label=DEC-26")
+    assert listing.status_code == 200
+    assert len(listing.json()) == 2
+
+    deleted = client.delete(f"/academics/internals/{l_body['id']}")
+    assert deleted.status_code == 204
+    assert len(client.get("/academics/internals?semester=5").json()) == 1
