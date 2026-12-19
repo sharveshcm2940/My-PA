@@ -32,38 +32,6 @@ export function HandUnderline({
   );
 }
 
-export function HandCircle({
-  children,
-  className = '',
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <span className={`relative inline-block px-2 py-0.5 ${className}`}>
-      <span className="relative z-10">{children}</span>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 120 44"
-        preserveAspectRatio="none"
-        className="pointer-events-none absolute inset-0 h-full w-full text-[var(--color-pen-red)]"
-      >
-        <ellipse
-          cx="60"
-          cy="22"
-          rx="56"
-          ry="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          transform="rotate(-2 60 22)"
-        />
-      </svg>
-    </span>
-  );
-}
-
 export function MarginNote({
   text,
   arrowDirection = 'down',

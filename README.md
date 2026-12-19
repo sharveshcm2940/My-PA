@@ -16,29 +16,32 @@ Sensei/
 │   ├── routers/                 # auth, onboarding, chat, tasks, academics, placement, memory, scheduler, settings, notifications
 │   ├── schemas/                 # Pydantic v2 validation models
 │   └── services/                # Auth/JWT/CSRF, CGPA math, spaced repetition, placement coach, Ollama client, push dispatcher
-├── alembic/                     # Database migrations (0001..0003)
-├── frontend/                    # Legacy static fallback UI served at :8000/ (verified by tests/test_frontend.py)
+├── alembic/                     # Database migrations (0001..0006)
 ├── prompts/
 │   └── system.txt               # Sensei mentor/teacher/commander system prompt
 ├── scripts/
+│   ├── backup_db.py             # SQLite backup utility
 │   ├── clean.py                 # Removes local Python caches and frontend build outputs safely
 │   ├── generate_vapid_keys.py   # Offline ECDSA P-256 VAPID keypair generator for Web Push
 │   ├── generate_pwa_icons.py    # Generates 192/512/maskable/Apple-touch notebook icons
-│   └── seed_demo.py             # Idempotent demo account & Semester 6 seed script
-├── tests/                       # Pytest backend, CGPA, scheduler, auth, placement & push suites
+│   ├── seed_demo.py             # Idempotent demo account & Semester 6 seed script
+│   └── trigger_routine.py       # Dev CLI to fire 7 AM / 10 PM routine checks immediately
+├── tests/                       # Pytest backend, brain dump, routine, CGPA, scheduler, auth & push suites
 ├── web/                         # React + TypeScript + Tailwind + Workbox PWA frontend
 │   ├── public/                  # manifest icons, apple-touch-icon, offline.html, robots.txt
 │   ├── src/
-│   │   ├── components/          # Campus Notebook UI primitives, AppShell, EveningCheckin, PwaBanners
-│   │   ├── context/             # AuthContext, ThemeContext, ToastContext, PwaContext
+│   │   ├── components/          # Campus Notebook UI primitives, AppShell, BrainDumpChecklistCard, NotificationCenterBell, PwaBanners
+│   │   ├── context/             # AuthContext, ToastContext, PwaContext
 │   │   ├── lib/                 # apiFetch (CSRF + refresh), offlineQueue (IndexedDB + conflict handling), domain clients
-│   │   ├── pages/               # Today, Tasks, Chat, Study, Marks, Placement, Review, Settings, Me, Auth & Onboarding
+│   │   ├── pages/               # Today, Routine, Tasks, Chat, Study, Marks, Placement, Review, Settings, Me, Auth & Onboarding
 │   │   └── sw.ts                # Workbox injectManifest SW (app shell, SWR API reads, mutation invalidation, push, sync)
 │   └── tests/                   # Node unit tests for offline queue & sync conflict strategies
-├── DECISIONS.md                 # Architectural & UX decisions across Phases 2–5
+├── DECISIONS.md                 # Architectural & UX decisions
 ├── profile.md                   # Student profile and Semester 6 baseline notes
 ├── .env.example
-└── requirements.txt
+├── .dockerignore
+├── requirements.txt             # Production runtime dependencies
+└── requirements-dev.txt         # Dev/test dependencies (includes -r requirements.txt)
 ```
 
 ## Prerequisites
@@ -59,6 +62,8 @@ ollama pull nomic-embed-text
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Include dev/test tools when developing locally:
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
 ```
 
