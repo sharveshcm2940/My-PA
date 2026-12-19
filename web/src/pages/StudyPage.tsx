@@ -487,7 +487,7 @@ export function StudyPage() {
         <div className="flex flex-col gap-6">
           <InternalMarksLedger
             entries={internalMarks}
-            defaultSemester={5}
+            defaultSemester={6}
             onChanged={loadStudyData}
           />
           <SemesterResultsLedger

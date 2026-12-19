@@ -947,7 +947,7 @@ export function MarksPage() {
 
       <InternalMarksLedger
         entries={internalMarks}
-        defaultSemester={5}
+        defaultSemester={6}
         onChanged={loadAll}
       />
     </div>

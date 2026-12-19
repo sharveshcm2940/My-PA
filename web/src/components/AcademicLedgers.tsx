@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChartLineUp, Check, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react';
 import { Button, HighlighterMark, InputField, SelectField, StampBadge } from './ui';
 import { useToast } from '../context/ToastContext';
@@ -44,17 +44,26 @@ export function InternalMarksLedger({
     return Array.from(sems).sort((a, b) => b - a);
   }, [entries, defaultSemester]);
 
-  const [selectedSemester, setSelectedSemester] = useState<number>(() =>
-    availableSemesters.includes(5) ? 5 : availableSemesters[0] ?? defaultSemester ?? 5,
-  );
+  const preferredSemester =
+    defaultSemester && availableSemesters.includes(defaultSemester)
+      ? defaultSemester
+      : availableSemesters[0] ?? defaultSemester ?? 6;
+
+  const [selectedSemester, setSelectedSemester] = useState<number>(preferredSemester);
   const [selectedEntryId, setSelectedEntryId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (availableSemesters.length > 0 && !availableSemesters.includes(selectedSemester)) {
+      setSelectedSemester(preferredSemester);
+    }
+  }, [availableSemesters, preferredSemester, selectedSemester]);
 
   const visibleEntries = useMemo(() => {
     const filtered = entries.filter((e) => e.semester === selectedSemester);
     return filtered.length > 0 ? filtered : entries;
   }, [entries, selectedSemester]);
 
-  const activeSession = visibleEntries[0]?.session_label ?? 'DEC-26';
+  const activeSession = visibleEntries[0]?.session_label ?? 'MAY-27';
   const activeSemester = visibleEntries[0]?.semester ?? selectedSemester;
 
   // Add row form
@@ -77,6 +86,9 @@ export function InternalMarksLedger({
   // Inline row edit state
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<{
+    course_code: string;
+    course_name: string;
+    courseno: string;
     cat1: string;
     assign1: string;
     cat2: string;
@@ -85,6 +97,9 @@ export function InternalMarksLedger({
     assign3: string;
     model_exam: string;
   }>({
+    course_code: '',
+    course_name: '',
+    courseno: '',
     cat1: '',
     assign1: '',
     cat2: '',
@@ -97,10 +112,20 @@ export function InternalMarksLedger({
 
   const focusedEntry =
     visibleEntries.find((e) => e.id === selectedEntryId) ?? visibleEntries[0] ?? null;
+  const hasAnyNumericScore = useMemo(
+    () =>
+      visibleEntries.some(
+        (r) => r.cat_avg_50 !== null || r.assign_avg_50 !== null || r.model_exam !== null,
+      ),
+    [visibleEntries],
+  );
 
   const startEdit = (row: InternalMarksEntryItem) => {
     setEditingId(row.id);
     setEditDraft({
+      course_code: row.course_code,
+      course_name: row.course_name,
+      courseno: row.courseno ?? '',
       cat1: row.cat1 !== null ? String(row.cat1) : '',
       assign1: row.assign1 !== null ? String(row.assign1) : '',
       cat2: row.cat2 !== null ? String(row.cat2) : '',
@@ -115,6 +140,9 @@ export function InternalMarksLedger({
     setSavingEdit(true);
     try {
       await academicsApi.updateInternalMarks(entryId, {
+        course_code: editDraft.course_code.trim().toUpperCase() || undefined,
+        course_name: editDraft.course_name.trim() || undefined,
+        courseno: editDraft.courseno.trim(),
         cat1: parseNullableNum(editDraft.cat1),
         assign1: parseNullableNum(editDraft.assign1),
         cat2: parseNullableNum(editDraft.cat2),
@@ -221,8 +249,11 @@ export function InternalMarksLedger({
                     key={sem}
                     type="button"
                     onClick={() => {
+                      const nextRows = entries.filter((e) => e.semester === sem);
                       setSelectedSemester(sem);
                       setSelectedEntryId(null);
+                      setAddSemester(String(sem));
+                      setAddSession(nextRows[0]?.session_label ?? (sem === 6 ? 'MAY-27' : 'DEC-26'));
                     }}
                     className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold tabular-nums ${
                       activeSemester === sem
@@ -393,7 +424,32 @@ export function InternalMarksLedger({
                         }`}
                       >
                         <td className="px-3 py-2 font-medium text-[var(--color-ink)]">
-                          <span className="font-bold">{row.course_code}</span> -- {row.course_name}
+                          {isEditing ? (
+                            <div className="flex flex-wrap gap-1.5" onClick={(ev) => ev.stopPropagation()}>
+                              <input
+                                aria-label={`${row.course_code} code`}
+                                type="text"
+                                value={editDraft.course_code}
+                                onChange={(ev) =>
+                                  setEditDraft((prev) => ({ ...prev, course_code: ev.target.value }))
+                                }
+                                className="w-20 rounded border border-[var(--color-ink)] bg-white px-1.5 py-0.5 text-xs font-bold uppercase"
+                              />
+                              <input
+                                aria-label={`${row.course_code} name`}
+                                type="text"
+                                value={editDraft.course_name}
+                                onChange={(ev) =>
+                                  setEditDraft((prev) => ({ ...prev, course_name: ev.target.value }))
+                                }
+                                className="min-w-[140px] flex-1 rounded border border-[var(--color-ink)] bg-white px-1.5 py-0.5 text-xs"
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              <span className="font-bold">{row.course_code}</span> -- {row.course_name}
+                            </>
+                          )}
                         </td>
                         {isEditing ? (
                           <>
@@ -422,26 +478,38 @@ export function InternalMarksLedger({
                           </>
                         ) : (
                           <>
-                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat1)}</td>
+                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat1, '—')}</td>
                             <td className="tabular-nums px-2 py-2 text-center text-[var(--color-ink-muted)]">
-                              {fmt2(row.assign1)}
+                              {fmt2(row.assign1, row.subid === 2 ? 'NA' : '—')}
                             </td>
-                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat2)}</td>
+                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat2, '—')}</td>
                             <td className="tabular-nums px-2 py-2 text-center text-[var(--color-ink-muted)]">
-                              {fmt2(row.assign2)}
+                              {fmt2(row.assign2, row.subid === 2 ? 'NA' : '—')}
                             </td>
-                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat3)}</td>
+                            <td className="tabular-nums px-2 py-2 text-center">{fmt2(row.cat3, '—')}</td>
                             <td className="tabular-nums px-2 py-2 text-center text-[var(--color-ink-muted)]">
-                              {fmt2(row.assign3)}
+                              {fmt2(row.assign3, row.subid === 2 ? 'NA' : '—')}
                             </td>
                             <td className="tabular-nums px-2 py-2 text-center font-medium">
-                              {fmt2(row.model_exam)}
+                              {fmt2(row.model_exam, row.subid === 1 ? 'NA' : '—')}
                             </td>
                           </>
                         )}
                         <td className="tabular-nums px-2 py-2 text-center">{row.subid}</td>
-                        <td className="tabular-nums px-2 py-2 text-center text-[var(--color-ink-muted)]">
-                          {row.courseno || '—'}
+                        <td className="tabular-nums px-2 py-2 text-center text-[var(--color-ink-muted)]" onClick={(ev) => isEditing && ev.stopPropagation()}>
+                          {isEditing ? (
+                            <input
+                              aria-label={`${row.course_code} courseno`}
+                              type="text"
+                              value={editDraft.courseno}
+                              onChange={(ev) =>
+                                setEditDraft((prev) => ({ ...prev, courseno: ev.target.value }))
+                              }
+                              className="tabular-nums w-14 rounded border border-[var(--color-ink)] bg-white px-1 py-0.5 text-center text-xs"
+                            />
+                          ) : (
+                            row.courseno || '—'
+                          )}
                         </td>
                         <td className="tabular-nums px-2 py-2 text-center font-bold text-[var(--color-ink)]">
                           {row.fa_out_of_40 !== null ? row.fa_out_of_40.toFixed(1) : '—'}
@@ -566,18 +634,18 @@ export function InternalMarksLedger({
                     const startX = gx + (groupW - barsTotalW) / 2;
                     const baselineY = padT + plotH;
 
-                    const catVal = row.cat_avg_50 ?? 0;
+                    const catVal = row.cat_avg_50;
                     // For labs with no assignments, plot Model Exam normalized to /50 so scale matches
                     const secondVal =
                       row.assign_avg_50 !== null
                         ? row.assign_avg_50
                         : row.model_exam !== null
                           ? row.model_exam / 2
-                          : 0;
-                    const faVal = row.fa_out_of_40 ?? 0;
+                          : null;
+                    const faVal = row.fa_out_of_40;
                     const isActive = focusedEntry?.id === row.id;
 
-                    const hFor = (val: number) => Math.max(2, (Math.min(maxY, val) / maxY) * plotH);
+                    const hFor = (val: number) => Math.max(3, (Math.min(maxY, val) / maxY) * plotH);
 
                     return (
                       <g
@@ -596,15 +664,17 @@ export function InternalMarksLedger({
                             fillOpacity={0.18}
                           />
                         )}
-                        <rect
-                          x={startX}
-                          y={baselineY - hFor(catVal)}
-                          width={barW}
-                          height={hFor(catVal)}
-                          rx={2}
-                          fill="var(--color-ink)"
-                        />
-                        {secondVal > 0 && (
+                        {catVal !== null && catVal > 0 && (
+                          <rect
+                            x={startX}
+                            y={baselineY - hFor(catVal)}
+                            width={barW}
+                            height={hFor(catVal)}
+                            rx={2}
+                            fill="var(--color-ink)"
+                          />
+                        )}
+                        {secondVal !== null && secondVal > 0 && (
                           <rect
                             x={startX + barW + gap}
                             y={baselineY - hFor(secondVal)}
@@ -614,7 +684,7 @@ export function InternalMarksLedger({
                             fill="var(--color-sky-blue)"
                           />
                         )}
-                        {faVal > 0 && (
+                        {faVal !== null && faVal > 0 && (
                           <rect
                             x={startX + (barW + gap) * 2}
                             y={baselineY - hFor(faVal)}
@@ -648,11 +718,34 @@ export function InternalMarksLedger({
                             ? `FA ${row.fa_out_of_40.toFixed(1)}`
                             : row.model_exam !== null
                               ? `M ${row.model_exam.toFixed(0)}`
-                              : '—'}
+                              : 'Pending'}
                         </text>
                       </g>
                     );
                   })}
+                  {!hasAnyNumericScore && (
+                    <g>
+                      <rect
+                        x={padL + 14}
+                        y={padT + plotH * 0.32}
+                        width={plotW - 28}
+                        height={44}
+                        rx={6}
+                        fill="var(--color-paper-card)"
+                        stroke="var(--color-border-hairline)"
+                      />
+                      <text
+                        x={padL + plotW / 2}
+                        y={padT + plotH * 0.32 + 26}
+                        textAnchor="middle"
+                        fill="var(--color-ink-muted)"
+                        fontSize="11.5"
+                        fontWeight="600"
+                      >
+                        No {activeSession} marks logged yet — click Edit on any row to add CAT / Assign scores.
+                      </text>
+                    </g>
+                  )}
                 </svg>
               </div>
 
@@ -663,19 +756,21 @@ export function InternalMarksLedger({
                       {focusedEntry.course_code} · {focusedEntry.course_name}
                     </span>
                     <p className="mt-0.5 text-[var(--color-ink-muted)] tabular-nums">
-                      CAT avg {fmt2(focusedEntry.cat_avg_50)}/50
+                      CAT avg {fmt2(focusedEntry.cat_avg_50, '—')}/50
                       {focusedEntry.assign_avg_50 !== null
-                        ? ` · Assign avg ${fmt2(focusedEntry.assign_avg_50)}/50`
+                        ? ` · Assign avg ${fmt2(focusedEntry.assign_avg_50, '—')}/50`
                         : ''}
                       {focusedEntry.model_exam !== null
-                        ? ` · Model ${fmt2(focusedEntry.model_exam)}/100`
+                        ? ` · Model ${fmt2(focusedEntry.model_exam, '—')}/100`
                         : ''}
                     </p>
                   </div>
                   <StampBadge variant={focusedEntry.subid === 2 ? 'info' : 'done'} className="tabular-nums">
                     {focusedEntry.fa_out_of_40 !== null
                       ? `FA ${focusedEntry.fa_out_of_40.toFixed(1)}/40`
-                      : `LAB CAT ${fmt2(focusedEntry.cat_avg_50)}/50`}
+                      : focusedEntry.subid === 2
+                        ? `LAB CAT ${fmt2(focusedEntry.cat_avg_50, '—')}/50`
+                        : 'AWAITING SCORES'}
                   </StampBadge>
                 </div>
               )}
