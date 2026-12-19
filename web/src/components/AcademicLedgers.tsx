@@ -112,13 +112,6 @@ export function InternalMarksLedger({
 
   const focusedEntry =
     visibleEntries.find((e) => e.id === selectedEntryId) ?? visibleEntries[0] ?? null;
-  const hasAnyNumericScore = useMemo(
-    () =>
-      visibleEntries.some(
-        (r) => r.cat_avg_50 !== null || r.assign_avg_50 !== null || r.model_exam !== null,
-      ),
-    [visibleEntries],
-  );
 
   const startEdit = (row: InternalMarksEntryItem) => {
     setEditingId(row.id);
@@ -211,17 +204,6 @@ export function InternalMarksLedger({
       pushToast(err instanceof ApiError ? err.message : 'Could not remove internal row.', 'error');
     }
   };
-
-  // Chart dimensions for Internal Marks bar graph
-  const chartW = 680;
-  const chartH = 228;
-  const padL = 36;
-  const padR = 18;
-  const padT = 22;
-  const padB = 46;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
-  const maxY = 50;
 
   return (
     <section aria-labelledby="internals-ledger-heading" className="flex flex-col gap-4">
@@ -366,10 +348,8 @@ export function InternalMarksLedger({
             No internal marks recorded yet. Use Add subject above to log CAT and assignment scores.
           </p>
         ) : (
-          <div className="mt-4 grid gap-5 xl:grid-cols-12">
-            {/* ERP Grouped Sheet */}
-            <div className="overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] xl:col-span-7">
-              <table className="w-full min-w-[740px] border-collapse text-xs">
+          <div className="mt-4 overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)]">
+            <table className="w-full min-w-[740px] border-collapse text-xs">
                 <thead>
                   <tr className="bg-[var(--color-sky-blue)] text-white">
                     <th rowSpan={2} className="border border-white/25 px-3 py-2 text-left font-bold">
@@ -564,217 +544,6 @@ export function InternalMarksLedger({
                   })}
                 </tbody>
               </table>
-            </div>
-
-            {/* Companion Internal Marks Graph */}
-            <div className="flex flex-col justify-between rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-4 xl:col-span-5">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold">Internal score graph</h3>
-                    <p className="text-xs text-[var(--color-ink-muted)]">
-                      CAT average (/50), Assignment average (/50), and scaled SVCE FA (/40)
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[var(--color-ink)] bg-[var(--color-ink)]" />
-                      CAT avg
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[var(--color-ink)] bg-[var(--color-sky-blue)]" />
-                      Assign / Model
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="inline-block h-2.5 w-2.5 rounded-xs border border-[var(--color-ink)] bg-[var(--color-highlighter)]" />
-                      FA /40
-                    </span>
-                  </div>
-                </div>
-
-                <svg
-                  viewBox={`0 0 ${chartW} ${chartH}`}
-                  className="mt-3 h-auto w-full"
-                  role="img"
-                  aria-label="Internal assessment scores by subject bar chart"
-                >
-                  {[0, 10, 20, 30, 40, 50].map((tick) => {
-                    const y = padT + ((maxY - tick) / maxY) * plotH;
-                    return (
-                      <g key={tick}>
-                        <line
-                          x1={padL}
-                          y1={y}
-                          x2={chartW - padR}
-                          y2={y}
-                          stroke="var(--color-border-hairline)"
-                          strokeWidth="1"
-                          strokeDasharray={tick === 0 ? undefined : '3 3'}
-                        />
-                        <text
-                          x={padL - 6}
-                          y={y + 4}
-                          textAnchor="end"
-                          fill="var(--color-ink-muted)"
-                          fontSize="10"
-                          className="tabular-nums"
-                        >
-                          {tick}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {visibleEntries.map((row, idx) => {
-                    const groupW = plotW / Math.max(visibleEntries.length, 1);
-                    const gx = padL + idx * groupW;
-                    const barW = Math.min(14, Math.max(8, (groupW - 14) / 3));
-                    const gap = 3;
-                    const barsTotalW = barW * 3 + gap * 2;
-                    const startX = gx + (groupW - barsTotalW) / 2;
-                    const baselineY = padT + plotH;
-
-                    const catVal = row.cat_avg_50;
-                    // For labs with no assignments, plot Model Exam normalized to /50 so scale matches
-                    const secondVal =
-                      row.assign_avg_50 !== null
-                        ? row.assign_avg_50
-                        : row.model_exam !== null
-                          ? row.model_exam / 2
-                          : null;
-                    const faVal = row.fa_out_of_40;
-                    const isActive = focusedEntry?.id === row.id;
-
-                    const hFor = (val: number) => Math.max(3, (Math.min(maxY, val) / maxY) * plotH);
-
-                    return (
-                      <g
-                        key={row.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedEntryId(row.id)}
-                      >
-                        {isActive && (
-                          <rect
-                            x={gx + 2}
-                            y={padT}
-                            width={Math.max(groupW - 4, 16)}
-                            height={plotH}
-                            rx={4}
-                            fill="var(--color-highlighter)"
-                            fillOpacity={0.18}
-                          />
-                        )}
-                        {catVal !== null && catVal > 0 && (
-                          <rect
-                            x={startX}
-                            y={baselineY - hFor(catVal)}
-                            width={barW}
-                            height={hFor(catVal)}
-                            rx={2}
-                            fill="var(--color-ink)"
-                          />
-                        )}
-                        {secondVal !== null && secondVal > 0 && (
-                          <rect
-                            x={startX + barW + gap}
-                            y={baselineY - hFor(secondVal)}
-                            width={barW}
-                            height={hFor(secondVal)}
-                            rx={2}
-                            fill="var(--color-sky-blue)"
-                          />
-                        )}
-                        {faVal !== null && faVal > 0 && (
-                          <rect
-                            x={startX + (barW + gap) * 2}
-                            y={baselineY - hFor(faVal)}
-                            width={barW}
-                            height={hFor(faVal)}
-                            rx={2}
-                            fill="var(--color-highlighter)"
-                            stroke="var(--color-ink)"
-                            strokeWidth="1"
-                          />
-                        )}
-                        <text
-                          x={gx + groupW / 2}
-                          y={baselineY + 14}
-                          textAnchor="middle"
-                          fill="var(--color-ink)"
-                          fontSize="9.5"
-                          fontWeight={isActive ? '700' : '600'}
-                        >
-                          {row.course_code}
-                        </text>
-                        <text
-                          x={gx + groupW / 2}
-                          y={baselineY + 26}
-                          textAnchor="middle"
-                          fill="var(--color-ink-muted)"
-                          fontSize="9"
-                          className="tabular-nums"
-                        >
-                          {row.fa_out_of_40 !== null
-                            ? `FA ${row.fa_out_of_40.toFixed(1)}`
-                            : row.model_exam !== null
-                              ? `M ${row.model_exam.toFixed(0)}`
-                              : 'Pending'}
-                        </text>
-                      </g>
-                    );
-                  })}
-                  {!hasAnyNumericScore && (
-                    <g>
-                      <rect
-                        x={padL + 14}
-                        y={padT + plotH * 0.32}
-                        width={plotW - 28}
-                        height={44}
-                        rx={6}
-                        fill="var(--color-paper-card)"
-                        stroke="var(--color-border-hairline)"
-                      />
-                      <text
-                        x={padL + plotW / 2}
-                        y={padT + plotH * 0.32 + 26}
-                        textAnchor="middle"
-                        fill="var(--color-ink-muted)"
-                        fontSize="11.5"
-                        fontWeight="600"
-                      >
-                        No {activeSession} marks logged yet — click Edit on any row to add CAT / Assign scores.
-                      </text>
-                    </g>
-                  )}
-                </svg>
-              </div>
-
-              {focusedEntry && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] px-3 py-2 text-xs">
-                  <div>
-                    <span className="font-bold text-[var(--color-ink)]">
-                      {focusedEntry.course_code} · {focusedEntry.course_name}
-                    </span>
-                    <p className="mt-0.5 text-[var(--color-ink-muted)] tabular-nums">
-                      CAT avg {fmt2(focusedEntry.cat_avg_50, '—')}/50
-                      {focusedEntry.assign_avg_50 !== null
-                        ? ` · Assign avg ${fmt2(focusedEntry.assign_avg_50, '—')}/50`
-                        : ''}
-                      {focusedEntry.model_exam !== null
-                        ? ` · Model ${fmt2(focusedEntry.model_exam, '—')}/100`
-                        : ''}
-                    </p>
-                  </div>
-                  <StampBadge variant={focusedEntry.subid === 2 ? 'info' : 'done'} className="tabular-nums">
-                    {focusedEntry.fa_out_of_40 !== null
-                      ? `FA ${focusedEntry.fa_out_of_40.toFixed(1)}/40`
-                      : focusedEntry.subid === 2
-                        ? `LAB CAT ${fmt2(focusedEntry.cat_avg_50, '—')}/50`
-                        : 'AWAITING SCORES'}
-                  </StampBadge>
-                </div>
-              )}
-            </div>
           </div>
         )}
       </div>
