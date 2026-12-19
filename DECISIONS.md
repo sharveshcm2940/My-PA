@@ -110,3 +110,20 @@
 26. **Deterministic Code Intent Router & Tight Chat UI (`app/services/intent_router.py`, `web/src/pages/ChatPage.tsx`):**
     - Greetings, simple navigation (`open marks`, etc.), today's tasks, next/course exams, CGPA/SGPA lookups, needed SGPA/target math, attendance checks, streaks, and notification previews execute purely in Python (< 10 ms), while mixed eligibility/time-budget queries inject `[COMPUTED FACTS]` so the LLM only phrases verified numbers. Fixed `"give me a ... summary"` false assignment trigger in `chat_actions.py`.
     - Split `ChatMessageRow` with `React.memo`, buffered live tokens in an isolated streaming row with `requestAnimationFrame` (flushing token #1 immediately), replaced spinners with `"Sensei is thinking..."` + Stop button, and added opt-in `Think harder` toggle plus instant quick-reply chips.
+
+
+# Architecture & Product Decisions (Brain Dump & 7 AM / 10 PM Routine)
+
+27. **Brain Dump Extraction with Strict Anti-Merge / Anti-Invention Guard (`app/services/brain_dump_service.py`):**
+    - `POST /tasks/brain-dump/parse` extracts items via Ollama JSON mode (`format="json"`), retries once with a repair prompt on malformed JSON, and falls back deterministically to a rule-based splitter (handling commas, `"and"`, semicolons, newlines, bullets, and Tamil/English connectors like `aprom`/`appuram`/`mattum`/`மற்றும்`).
+    - Any LLM extraction that returns fewer items than obvious comma/bullet segments (silent merge/drop) or includes fabricated tokens absent from English input is rejected in favor of the deterministic split, guaranteeing zero merged, invented, or lost tasks. For dumps exceeding 15 items (e.g., 30-item dumps), the deterministic splitter runs directly to avoid `num_predict` truncation.
+    - `POST /chat` detects multi-task brain dumps (or `preview_brain_dump: true`) and emits an interactive `draft_checklist` SSE event rather than writing to the database prematurely, allowing inline editing of titles, category chips, minutes, due dates, item deletion, and a single `"Add all to today"` confirmation (`POST /tasks/brain-dump/confirm`). Legacy explicit `"Assign ..."` chat automation remains backward compatible.
+
+28. **Daily 7 AM & 10 PM Routine Notifications + In-App Fallback (`app/services/notification_service.py`):**
+    - Extended `user_settings` with `routine_timezone` (`Asia/Kolkata`), `morning_plan_time` (`07:00`), and `evening_checkin_time` (`22:00`), configurable via `/settings` and `/notifications/routine`.
+    - `dispatch_due_notifications` evaluates every user in their configured timezone and uses deterministic plain templates (`"Morning, <name>. Here's today's list."`, `"Did you finish today's list?"`, and `"All N done today."` when everything is already ticked so completed items are never queried again).
+    - `notification_deliveries` records `in_app_only` deliveries alongside Web Push (`sent`) and `skipped_quiet_hours`, pruning expired 404/410 push endpoints automatically so blocked/unsupported browsers still receive full interactive Today prompt cards and Notification Centre alerts (`GET /notifications/in-app`), deduplicated per user/day via `dedupe_key`.
+
+29. **Automatic Carry-Over & Ordering (`app/services/tasks_service.py`, `app/services/scheduler_service.py`):**
+    - `GET /tasks/today` returns Today's checklist ordered by priority (`urgent` -> `high` -> `medium` -> `low`) and `estimated_minutes` ascending, normalizing UTC completion timestamps to IST.
+    - `"Some done"`, `"Not yet"` (with 5 reason chips), and midnight rollover (`ensure_daily_rollover`) automatically move unfinished tasks to the next day with `carried_over = 1`, `carried_over_from`, and `checkin_reason`.

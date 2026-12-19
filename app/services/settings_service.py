@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.exceptions import ForbiddenError, ValidationDomainError
 from app.schemas.settings import (
@@ -33,6 +34,7 @@ def _ensure_settings_row(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
 
 
 def _row_to_prefs(row: sqlite3.Row) -> SettingsPreferencesRead:
+    keys = row.keys()
     return SettingsPreferencesRead(
         theme="light",
         notifications_enabled=bool(row["notifications_enabled"]),
@@ -41,6 +43,9 @@ def _row_to_prefs(row: sqlite3.Row) -> SettingsPreferencesRead:
         exam_reminder_notify=bool(row["exam_reminder_notify"]),
         quiet_hours_start=str(row["quiet_hours_start"]),
         quiet_hours_end=str(row["quiet_hours_end"]),
+        routine_timezone=str(row["routine_timezone"]) if "routine_timezone" in keys else "Asia/Kolkata",
+        morning_plan_time=str(row["morning_plan_time"]) if "morning_plan_time" in keys else "07:00",
+        evening_checkin_time=str(row["evening_checkin_time"]) if "evening_checkin_time" in keys else "22:00",
         updated_at=str(row["updated_at"]),
     )
 
@@ -109,14 +114,38 @@ def update_settings_bundle(
             "exam_reminder_notify",
             "quiet_hours_start",
             "quiet_hours_end",
+            "routine_timezone",
+            "morning_plan_time",
+            "evening_checkin_time",
         )
     ):
+        tz_val = fields.get("routine_timezone")
+        if tz_val is not None:
+            tz_clean = str(tz_val).strip()
+            try:
+                ZoneInfo(tz_clean)
+            except ZoneInfoNotFoundError as exc:
+                raise ValidationDomainError(f"Unknown timezone '{tz_clean}'.") from exc
+        else:
+            tz_clean = str(pref_row["routine_timezone"]) if "routine_timezone" in pref_row.keys() else "Asia/Kolkata"
+
+        morning_val = fields.get(
+            "morning_plan_time",
+            str(pref_row["morning_plan_time"]) if "morning_plan_time" in pref_row.keys() else "07:00",
+        )
+        evening_val = fields.get(
+            "evening_checkin_time",
+            str(pref_row["evening_checkin_time"]) if "evening_checkin_time" in pref_row.keys() else "22:00",
+        )
+
         conn.execute(
             """
             UPDATE user_settings
             SET theme = ?, notifications_enabled = ?, morning_plan_notify = ?,
                 evening_checkin_notify = ?, exam_reminder_notify = ?,
-                quiet_hours_start = ?, quiet_hours_end = ?, updated_at = ?
+                quiet_hours_start = ?, quiet_hours_end = ?,
+                routine_timezone = ?, morning_plan_time = ?, evening_checkin_time = ?,
+                updated_at = ?
             WHERE user_id = ?
             """,
             (
@@ -127,6 +156,9 @@ def update_settings_bundle(
                 int(bool(fields.get("exam_reminder_notify", bool(pref_row["exam_reminder_notify"])))),
                 fields.get("quiet_hours_start", pref_row["quiet_hours_start"]),
                 fields.get("quiet_hours_end", pref_row["quiet_hours_end"]),
+                tz_clean,
+                morning_val,
+                evening_val,
                 now,
                 user_id,
             ),

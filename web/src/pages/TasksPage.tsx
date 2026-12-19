@@ -160,6 +160,9 @@ function TaskSlipCard({
                 <span>{task.recurrence}</span>
               </span>
             )}
+            {task.carried_over && !isDone && (
+              <StampBadge variant="due">CARRIED OVER</StampBadge>
+            )}
             {task.slip_count >= 1 && (
               <StampBadge variant="due" className="tabular-nums">
                 SLIPPED {task.slip_count}X

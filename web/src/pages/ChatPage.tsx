@@ -9,6 +9,7 @@ import {
   WarningCircle,
   WifiSlash,
 } from '@phosphor-icons/react';
+import { BrainDumpChecklistCard } from '../components/BrainDumpChecklistCard';
 import {
   Button,
   MarginNote,
@@ -29,6 +30,7 @@ import {
   notifyTasksChanged,
   streamSenseiChat,
   updateTask,
+  type BrainDumpParseResponse,
   type ChatAssignedAction,
   type ChatMessageRead,
   type ChatSessionRead,
@@ -174,6 +176,10 @@ const ChatMessageRow = memo(function ChatMessageRow({ msg, userInitials, userNam
           <AssignedChecklistBlock actions={msg.assigned_actions} />
         )}
 
+        {msg.draft_checklist && (
+          <BrainDumpChecklistCard draft={msg.draft_checklist} compact />
+        )}
+
         {msg.retrieved_memories && msg.retrieved_memories.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {msg.retrieved_memories.map((mem) => (
@@ -225,6 +231,7 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
   const [streamingActions, setStreamingActions] = useState<ChatMessageRead['assigned_actions']>([]);
+  const [streamingDraftChecklist, setStreamingDraftChecklist] = useState<BrainDumpParseResponse | null>(null);
   const [listening, setListening] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -233,7 +240,11 @@ export function ChatPage() {
   const autoPromptSentRef = useRef(false);
   const tokenBufferRef = useRef('');
   const rafIdRef = useRef<number | null>(null);
-  const committedStreamRef = useRef({ text: '', actions: [] as NonNullable<ChatMessageRead['assigned_actions']> });
+  const committedStreamRef = useRef<{
+    text: string;
+    actions: NonNullable<ChatMessageRead['assigned_actions']>;
+    draftChecklist: BrainDumpParseResponse | null;
+  }>({ text: '', actions: [], draftChecklist: null });
 
   const speechSupported = useMemo(() => {
     const win = window as unknown as {
@@ -319,9 +330,10 @@ export function ChatPage() {
       setLastFailedPrompt('');
       setInput('');
       tokenBufferRef.current = '';
-      committedStreamRef.current = { text: '', actions: [] };
+      committedStreamRef.current = { text: '', actions: [], draftChecklist: null };
       setStreamingContent('');
       setStreamingActions([]);
+      setStreamingDraftChecklist(null);
 
       const userMsg: ChatMessageRead = {
         id: Date.now(),
@@ -346,9 +358,20 @@ export function ChatPage() {
         setStreamingContent(committedStreamRef.current.text);
       };
 
+      const looksLikeExplicitMultiAssign =
+        !trimmed.endsWith('?') &&
+        /^(?:assign|add|create|make|put)\b/i.test(trimmed) &&
+        /[,;\n]|\b(?:and|then|aprom|appuram)\b/i.test(trimmed);
+
       try {
         await streamSenseiChat(
-          { message: trimmed, session_id: sessionId, include_memory: true, think_harder: thinkHarder },
+          {
+            message: trimmed,
+            session_id: sessionId,
+            include_memory: true,
+            think_harder: thinkHarder,
+            preview_brain_dump: looksLikeExplicitMultiAssign,
+          },
           {
             signal: controller.signal,
             onToken: (token) => {
@@ -369,6 +392,10 @@ export function ChatPage() {
                 }
               }
             },
+            onDraftChecklist: (draft) => {
+              committedStreamRef.current.draftChecklist = draft;
+              setStreamingDraftChecklist(draft);
+            },
             onDone: (memories) => {
               if (rafIdRef.current !== null) {
                 cancelAnimationFrame(rafIdRef.current);
@@ -377,6 +404,7 @@ export function ChatPage() {
               flushTokens();
               const finalText = committedStreamRef.current.text;
               const finalActions = committedStreamRef.current.actions;
+              const finalDraft = committedStreamRef.current.draftChecklist;
               if (finalText.length > 0) {
                 setMessages((prev) => [
                   ...prev,
@@ -387,12 +415,14 @@ export function ChatPage() {
                     content: finalText,
                     created_at: new Date().toISOString(),
                     assigned_actions: finalActions,
+                    draft_checklist: finalDraft,
                     retrieved_memories: memories,
                   },
                 ]);
               }
               setStreamingContent('');
               setStreamingActions([]);
+              setStreamingDraftChecklist(null);
               const nav = finalActions.find((a) => a.kind === 'navigate');
               if (nav?.route) {
                 window.setTimeout(() => navigate(nav.route), 250);
@@ -648,6 +678,9 @@ export function ChatPage() {
 
                   {streamingActions && streamingActions.length > 0 && (
                     <AssignedChecklistBlock actions={streamingActions} />
+                  )}
+                  {streamingDraftChecklist && (
+                    <BrainDumpChecklistCard draft={streamingDraftChecklist} compact />
                   )}
                 </div>
               </div>

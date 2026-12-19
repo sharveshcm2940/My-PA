@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.exceptions import MissingTimeEstimateError, NotFoundError
-from app.schemas.tasks import TaskCreate, TaskRead, TaskRecurrence, TaskUpdate
+from app.schemas.tasks import TaskCreate, TaskRead, TaskRecurrence, TaskUpdate, TodayChecklistRead
 
 
 def _utc_now_iso() -> str:
@@ -63,6 +63,9 @@ def _row_to_task(row: sqlite3.Row, spawned_next_task_id: int | None = None) -> T
         notes=row["notes"],
         slip_count=row["slip_count"] if "slip_count" in keys else 0,
         last_slipped_at=row["last_slipped_at"] if "last_slipped_at" in keys else None,
+        carried_over=bool(row["carried_over"]) if "carried_over" in keys and row["carried_over"] is not None else False,
+        carried_over_from=row["carried_over_from"] if "carried_over_from" in keys else None,
+        checkin_reason=str(row["checkin_reason"] or "") if "checkin_reason" in keys else "",
         completed_at=row["completed_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -280,3 +283,78 @@ def delete_task(conn: sqlite3.Connection, task_id: int) -> None:
     cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
     if cursor.rowcount == 0:
         raise NotFoundError(f"Task {task_id} not found.")
+
+
+_PRIORITY_ORDER: dict[str, int] = {
+    "urgent": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+}
+
+
+def list_today_checklist(
+    conn: sqlite3.Connection,
+    *,
+    today_date: date | None = None,
+    timezone_name: str = "Asia/Kolkata",
+) -> TodayChecklistRead:
+    """Return today's checklist ordered by priority and estimated minutes, plus live completion stats."""
+    try:
+        tz = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError:
+        tz = ZoneInfo("Asia/Kolkata")
+    ref = today_date or datetime.now(tz).date()
+    ref_iso = ref.isoformat()
+
+    rows = conn.execute(
+        """
+        SELECT * FROM tasks
+        WHERE status != 'cancelled'
+          AND (
+              (due_date IS NOT NULL AND due_date <= ? AND status IN ('pending', 'in_progress', 'missed'))
+              OR due_date = ?
+              OR (status = 'completed' AND completed_at IS NOT NULL)
+          )
+        """,
+        (ref_iso, ref_iso),
+    ).fetchall()
+
+    selected: list[TaskRead] = []
+    for row in rows:
+        task = _row_to_task(row)
+        if task.status == "completed":
+            comp_local_date: str | None = None
+            if task.completed_at:
+                try:
+                    dt = datetime.fromisoformat(task.completed_at)
+                    comp_local_date = (dt.astimezone(tz) if dt.tzinfo else dt.replace(tzinfo=tz)).date().isoformat()
+                except ValueError:
+                    comp_local_date = task.completed_at[:10]
+            if task.due_date != ref_iso and comp_local_date != ref_iso:
+                continue
+        selected.append(task)
+
+    # Order unticked items before completed items, ordered by time estimate and priority.
+    selected.sort(
+        key=lambda t: (
+            1 if t.status == "completed" else 0,
+            _PRIORITY_ORDER.get(t.priority, 9),
+            t.estimated_minutes,
+            t.id,
+        )
+    )
+
+    total_count = len(selected)
+    done_count = sum(1 for t in selected if t.status == "completed")
+    remaining_titles = [t.title for t in selected if t.status != "completed"]
+    all_done = total_count > 0 and done_count == total_count
+
+    return TodayChecklistRead(
+        date=ref_iso,
+        tasks=selected,
+        total_count=total_count,
+        done_count=done_count,
+        remaining_titles=remaining_titles,
+        all_done=all_done,
+    )

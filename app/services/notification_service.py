@@ -1,16 +1,32 @@
-"""Web Push subscription persistence, quiet-hours checking, and scheduled notifications."""
+"""Web Push subscription persistence, routine scheduling (7 AM / 10 PM), carry-over, and in-app notification centre."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pywebpush import WebPushException, webpush
 
 from app.config import Settings
-from app.schemas.notifications import NotificationDeliveryRead, NotificationType, PushSubscriptionRequest
+from app.exceptions import NotFoundError, ValidationDomainError
+from app.schemas.notifications import (
+    EveningRoutineActionRequest,
+    EveningRoutineActionResponse,
+    EveningRoutineTaskRef,
+    InAppNotificationCenterRead,
+    InAppRoutineCard,
+    NotificationDeliveryRead,
+    NotificationType,
+    PushSubscriptionRequest,
+    RoutineActionButton,
+    RoutineSettingsRead,
+    RoutineSettingsUpdate,
+)
+from app.schemas.tasks import TaskUpdate
+from app.services import tasks_service
 
 
 def _utc_now_iso() -> str:
@@ -20,6 +36,17 @@ def _utc_now_iso() -> str:
 def _parse_hhmm(raw: str) -> time:
     hh, mm = raw.strip().split(":", 1)
     return time(hour=int(hh), minute=int(mm))
+
+
+def _resolve_tz(tz_name: str | None, fallback: str = "Asia/Kolkata") -> tuple[str, ZoneInfo]:
+    candidate = (tz_name or fallback or "Asia/Kolkata").strip()
+    try:
+        return candidate, ZoneInfo(candidate)
+    except ZoneInfoNotFoundError:
+        try:
+            return fallback, ZoneInfo(fallback)
+        except ZoneInfoNotFoundError:
+            return "Asia/Kolkata", ZoneInfo("Asia/Kolkata")
 
 
 def is_within_quiet_hours(now_local: datetime, quiet_start: str, quiet_end: str) -> bool:
@@ -37,6 +64,84 @@ def is_within_quiet_hours(now_local: datetime, quiet_start: str, quiet_end: str)
     if start_t < end_t:
         return start_t <= cur_t < end_t
     return cur_t >= start_t or cur_t < end_t
+
+
+def _ensure_user_settings(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    if row is None:
+        now = _utc_now_iso()
+        conn.execute(
+            """
+            INSERT INTO user_settings (user_id, theme, updated_at)
+            VALUES (?, 'light', ?)
+            """,
+            (user_id, now),
+        )
+        row = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    return row
+
+
+def get_routine_settings(conn: sqlite3.Connection, user_id: int, settings: Settings) -> RoutineSettingsRead:
+    pref = _ensure_user_settings(conn, user_id)
+    keys = pref.keys()
+    return RoutineSettingsRead(
+        morning_plan_time=str(pref["morning_plan_time"]) if "morning_plan_time" in keys else f"{settings.daily_plan_hour:02d}:{settings.daily_plan_minute:02d}",
+        evening_checkin_time=str(pref["evening_checkin_time"]) if "evening_checkin_time" in keys else "22:00",
+        routine_timezone=str(pref["routine_timezone"]) if "routine_timezone" in keys else settings.timezone,
+        notifications_enabled=bool(pref["notifications_enabled"]),
+        morning_plan_notify=bool(pref["morning_plan_notify"]),
+        evening_checkin_notify=bool(pref["evening_checkin_notify"]),
+        exam_reminder_notify=bool(pref["exam_reminder_notify"]),
+        quiet_hours_start=str(pref["quiet_hours_start"]),
+        quiet_hours_end=str(pref["quiet_hours_end"]),
+    )
+
+
+def update_routine_settings(
+    conn: sqlite3.Connection,
+    user_id: int,
+    payload: RoutineSettingsUpdate,
+    settings: Settings,
+) -> RoutineSettingsRead:
+    current = get_routine_settings(conn, user_id, settings)
+    fields = payload.model_dump(exclude_unset=True)
+    tz_name = str(fields.get("routine_timezone", current.routine_timezone)).strip()
+    try:
+        ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValidationDomainError(f"Unknown timezone '{tz_name}'.") from exc
+
+    now = _utc_now_iso()
+    conn.execute(
+        """
+        UPDATE user_settings
+        SET morning_plan_time = ?,
+            evening_checkin_time = ?,
+            routine_timezone = ?,
+            notifications_enabled = ?,
+            morning_plan_notify = ?,
+            evening_checkin_notify = ?,
+            exam_reminder_notify = ?,
+            quiet_hours_start = ?,
+            quiet_hours_end = ?,
+            updated_at = ?
+        WHERE user_id = ?
+        """,
+        (
+            fields.get("morning_plan_time", current.morning_plan_time),
+            fields.get("evening_checkin_time", current.evening_checkin_time),
+            tz_name,
+            int(bool(fields.get("notifications_enabled", current.notifications_enabled))),
+            int(bool(fields.get("morning_plan_notify", current.morning_plan_notify))),
+            int(bool(fields.get("evening_checkin_notify", current.evening_checkin_notify))),
+            int(bool(fields.get("exam_reminder_notify", current.exam_reminder_notify))),
+            fields.get("quiet_hours_start", current.quiet_hours_start),
+            fields.get("quiet_hours_end", current.quiet_hours_end),
+            now,
+            user_id,
+        ),
+    )
+    return get_routine_settings(conn, user_id, settings)
 
 
 def save_subscription(conn: sqlite3.Connection, user_id: int, payload: PushSubscriptionRequest) -> None:
@@ -81,7 +186,149 @@ def get_subscription_count(conn: sqlite3.Connection, user_id: int) -> int:
     return int(row[0]) if row else 0
 
 
-def _deliver_web_push(
+def _build_morning_message(
+    conn: sqlite3.Connection,
+    *,
+    user_name: str,
+    today_date: date,
+    tz_name: str,
+) -> tuple[str, str, dict[str, Any]]:
+    checklist = tasks_service.list_today_checklist(conn, today_date=today_date, timezone_name=tz_name)
+    first_name = (user_name or "").strip().split()[0] if (user_name or "").strip() else "there"
+    title = f"Morning, {first_name}. Here's today's list."
+
+    unticked = [t for t in checklist.tasks if t.status != "completed"]
+    actions = [
+        {"action": "open_list", "title": "Open list"},
+        {"action": "add_more", "title": "Add more"},
+    ]
+
+    if not unticked:
+        if checklist.done_count > 0:
+            body = f"All {checklist.done_count} item(s) done already. Add more if anything comes up."
+            is_empty = False
+        else:
+            body = "Nothing on your list yet. Tell me what you need to do today."
+            is_empty = True
+    else:
+        names = ", ".join(t.title for t in unticked[:5])
+        extra = f", and {len(unticked) - 5} more" if len(unticked) > 5 else ""
+        body = f"{names}{extra}"
+        is_empty = False
+
+    payload: dict[str, Any] = {
+        "kind": "morning_plan",
+        "is_empty": is_empty,
+        "all_done": checklist.all_done,
+        "actions": actions,
+        "items": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "course_category": t.course_category,
+                "estimated_minutes": t.estimated_minutes,
+                "due_date": t.due_date,
+                "carried_over": t.carried_over,
+            }
+            for t in unticked
+        ],
+        "total_today_count": checklist.total_count,
+        "done_today_count": checklist.done_count,
+    }
+    return title, body, payload
+
+
+def _build_evening_message(
+    conn: sqlite3.Connection,
+    *,
+    today_date: date,
+    tz_name: str,
+) -> tuple[str, str, dict[str, Any]]:
+    checklist = tasks_service.list_today_checklist(conn, today_date=today_date, timezone_name=tz_name)
+    unticked = [t for t in checklist.tasks if t.status != "completed"]
+
+    if checklist.total_count > 0 and not unticked:
+        title = f"All {checklist.done_count} done today."
+        body = "Everything on today's list is finished."
+        payload: dict[str, Any] = {
+            "kind": "all_done",
+            "is_empty": False,
+            "all_done": True,
+            "actions": [],
+            "items": [],
+            "total_today_count": checklist.total_count,
+            "done_today_count": checklist.done_count,
+        }
+        return title, body, payload
+
+    if not unticked:
+        title = "Nothing on today's list"
+        body = "Nothing on your list yet. Tell me what you need to do tomorrow."
+        payload = {
+            "kind": "evening_checkin",
+            "is_empty": True,
+            "all_done": False,
+            "actions": [{"action": "add_more", "title": "Add more"}],
+            "items": [],
+            "total_today_count": 0,
+            "done_today_count": 0,
+        }
+        return title, body, payload
+
+    names = ", ".join(t.title for t in unticked[:5])
+    extra = f", and {len(unticked) - 5} more" if len(unticked) > 5 else ""
+    actions = [
+        {"action": "all_done", "title": "All done"},
+        {"action": "some_done", "title": "Some done"},
+        {"action": "not_yet", "title": "Not yet"},
+    ]
+    payload = {
+        "kind": "evening_checkin",
+        "is_empty": False,
+        "all_done": False,
+        "actions": actions,
+        "items": [
+            {
+                "id": t.id,
+                "title": t.title,
+                "course_category": t.course_category,
+                "estimated_minutes": t.estimated_minutes,
+                "due_date": t.due_date,
+                "carried_over": t.carried_over,
+            }
+            for t in unticked
+        ],
+        "total_today_count": checklist.total_count,
+        "done_today_count": checklist.done_count,
+    }
+    return "Did you finish today's list?", f"{names}{extra}", payload
+
+
+def _row_to_delivery(row: sqlite3.Row) -> NotificationDeliveryRead:
+    keys = row.keys()
+    raw_payload = row["payload_json"] if "payload_json" in keys else "{}"
+    try:
+        parsed_payload = json.loads(raw_payload or "{}")
+        if not isinstance(parsed_payload, dict):
+            parsed_payload = {}
+    except json.JSONDecodeError:
+        parsed_payload = {}
+
+    return NotificationDeliveryRead(
+        id=int(row["id"]),
+        notification_type=row["notification_type"],
+        title=str(row["title"]),
+        body=str(row["body"]),
+        status=row["status"],
+        action_url=str(row["action_url"]) if "action_url" in keys else "/today",
+        payload=parsed_payload,
+        seen_at=row["seen_at"] if "seen_at" in keys else None,
+        dismissed_at=row["dismissed_at"] if "dismissed_at" in keys else None,
+        created_at=str(row["created_at"]),
+    )
+
+
+def _deliver_notification(
     conn: sqlite3.Connection,
     *,
     user_id: int,
@@ -90,59 +337,84 @@ def _deliver_web_push(
     title: str,
     body: str,
     url: str,
+    payload_meta: dict[str, Any],
     settings: Settings,
     sender_fn: Any = webpush,
+    force: bool = False,
 ) -> NotificationDeliveryRead | None:
-    if conn.execute("SELECT 1 FROM notification_deliveries WHERE dedupe_key = ?", (dedupe_key,)).fetchone():
-        return None
+    existing = conn.execute(
+        "SELECT id FROM notification_deliveries WHERE dedupe_key = ?", (dedupe_key,)
+    ).fetchone()
+    if existing is not None:
+        if not force:
+            return None
+        conn.execute("DELETE FROM notification_deliveries WHERE id = ?", (existing["id"],))
 
     subs = conn.execute(
         "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?",
         (user_id,),
     ).fetchall()
-    if not subs:
-        return None
 
-    status = "sent"
-    if settings.vapid_public_key and settings.vapid_private_key:
-        payload_json = json.dumps({"title": title, "body": body, "url": url, "type": notif_type})
-        any_ok = False
-        for sub in subs:
-            try:
-                sender_fn(
-                    subscription_info={
-                        "endpoint": sub["endpoint"],
-                        "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
-                    },
-                    data=payload_json,
-                    vapid_private_key=settings.vapid_private_key,
-                    vapid_claims={"sub": settings.vapid_subject},
-                )
-                any_ok = True
-            except WebPushException as exc:
-                if exc.response is not None and exc.response.status_code in {404, 410}:
-                    conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (sub["endpoint"],))
-            except (OSError, ValueError, RuntimeError):
-                continue
-        if not any_ok:
-            status = "failed"
+    if not subs:
+        status = "in_app_only"
+    else:
+        status = "sent"
+        if settings.vapid_public_key and settings.vapid_private_key:
+            payload_json = json.dumps(
+                {
+                    "title": title,
+                    "body": body,
+                    "url": url,
+                    "type": notif_type,
+                    "tag": dedupe_key,
+                    "actions": payload_meta.get("actions", []),
+                    "data": {"url": url, "type": notif_type, **payload_meta},
+                }
+            )
+            any_ok = False
+            for sub in subs:
+                try:
+                    sender_fn(
+                        subscription_info={
+                            "endpoint": sub["endpoint"],
+                            "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
+                        },
+                        data=payload_json,
+                        vapid_private_key=settings.vapid_private_key,
+                        vapid_claims={"sub": settings.vapid_subject},
+                    )
+                    any_ok = True
+                except WebPushException as exc:
+                    if exc.response is not None and exc.response.status_code in {404, 410}:
+                        conn.execute(
+                            "DELETE FROM push_subscriptions WHERE endpoint = ?", (sub["endpoint"],)
+                        )
+                except (OSError, ValueError, RuntimeError):
+                    continue
+            if not any_ok:
+                status = "in_app_only"
 
     now = _utc_now_iso()
     cur = conn.execute(
         """
-        INSERT INTO notification_deliveries (user_id, notification_type, dedupe_key, title, body, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO notification_deliveries
+            (user_id, notification_type, dedupe_key, title, body, status, action_url, payload_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (user_id, notif_type, dedupe_key, title, body, status, now),
+        (
+            user_id,
+            notif_type,
+            dedupe_key,
+            title,
+            body,
+            status,
+            url,
+            json.dumps(payload_meta),
+            now,
+        ),
     )
-    return NotificationDeliveryRead(
-        id=int(cur.lastrowid),
-        notification_type=notif_type,
-        title=title,
-        body=body,
-        status=status,  # type: ignore[arg-type]
-        created_at=now,
-    )
+    row = conn.execute("SELECT * FROM notification_deliveries WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _row_to_delivery(row)
 
 
 def evaluate_and_send_for_user(
@@ -152,11 +424,25 @@ def evaluate_and_send_for_user(
     now_local: datetime,
     settings: Settings,
     sender_fn: Any = webpush,
+    force_kinds: set[str] | None = None,
 ) -> list[NotificationDeliveryRead]:
-    """Evaluate all 4 opt-in reminder rules for a user while respecting quiet hours."""
+    """Evaluate routine (7 AM / 10 PM) and reminder triggers for one user in their configured timezone."""
+    user_row = conn.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
+    user_name = str(user_row["name"]) if user_row else ""
+
     pref = conn.execute("SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
-    if pref is not None and int(pref["notifications_enabled"]) == 0:
+    keys = pref.keys() if pref is not None else ()
+    if pref is not None and int(pref["notifications_enabled"]) == 0 and not force_kinds:
         return []
+
+    tz_name, user_tz = _resolve_tz(
+        str(pref["routine_timezone"]) if pref and "routine_timezone" in keys else None,
+        settings.timezone,
+    )
+    if now_local.tzinfo is None:
+        local_dt = now_local.replace(tzinfo=user_tz)
+    else:
+        local_dt = now_local.astimezone(user_tz)
 
     quiet_start = str(pref["quiet_hours_start"]) if pref else "22:30"
     quiet_end = str(pref["quiet_hours_end"]) if pref else "07:00"
@@ -164,27 +450,42 @@ def evaluate_and_send_for_user(
     evening_on = bool(int(pref["evening_checkin_notify"])) if pref else True
     exam_on = bool(int(pref["exam_reminder_notify"])) if pref else True
 
-    candidates: list[tuple[NotificationType, str, str, str, str]] = []
-    today_str = now_local.date().isoformat()
-    hm = (now_local.hour, now_local.minute)
+    morning_hhmm = (
+        str(pref["morning_plan_time"])
+        if pref and "morning_plan_time" in keys
+        else f"{settings.daily_plan_hour:02d}:{settings.daily_plan_minute:02d}"
+    )
+    evening_hhmm = (
+        str(pref["evening_checkin_time"])
+        if pref and "evening_checkin_time" in keys
+        else "22:00"
+    )
+    m_t = _parse_hhmm(morning_hhmm)
+    e_t = _parse_hhmm(evening_hhmm)
 
-    if morning_on and hm >= (settings.daily_plan_hour, settings.daily_plan_minute):
-        plan_row = conn.execute(
-            "SELECT total_estimated_minutes FROM daily_plans WHERE plan_date = ?", (today_str,)
-        ).fetchone()
-        mins = int(plan_row["total_estimated_minutes"]) if plan_row else 0
+    today_date = local_dt.date()
+    today_str = today_date.isoformat()
+    hm = (local_dt.hour, local_dt.minute)
+    force_set = force_kinds or set()
+
+    candidates: list[tuple[NotificationType, str, str, str, str, dict[str, Any], bool]] = []
+
+    if (morning_on and hm >= (m_t.hour, m_t.minute)) or "morning" in force_set:
+        m_title, m_body, m_payload = _build_morning_message(
+            conn, user_name=user_name, today_date=today_date, tz_name=tz_name
+        )
         candidates.append(
             (
                 "morning_plan",
                 f"{user_id}:morning:{today_str}",
-                "Sensei — Today's Plan Ready",
-                f"Three priorities queued ({mins}m planned). Open your notebook to start.",
+                m_title,
+                m_body,
                 "/today",
+                m_payload,
+                "morning" in force_set,
             )
         )
 
-    # Task due in 1 hour: default end-of-day target is 23:00 IST (1h warning in 22:00..22:59),
-    # or explicit `@HH:MM` timestamp in task notes within the next 60 minutes.
     pending_today = conn.execute(
         "SELECT id, title, due_date, notes FROM tasks WHERE status IN ('pending', 'in_progress') AND due_date = ?",
         (today_str,),
@@ -196,8 +497,8 @@ def evaluate_and_send_for_user(
             after_at = notes_str.split("@", 1)[1][:5]
             if len(after_at) == 5 and after_at[2] == ":" and after_at[:2].isdigit() and after_at[3:].isdigit():
                 due_hour, due_minute = int(after_at[:2]), int(after_at[3:])
-        due_dt = now_local.replace(hour=due_hour, minute=due_minute, second=0, microsecond=0)
-        delta_mins = (due_dt - now_local).total_seconds() / 60.0
+        due_dt = local_dt.replace(hour=due_hour, minute=due_minute, second=0, microsecond=0)
+        delta_mins = (due_dt - local_dt).total_seconds() / 60.0
         if 0 < delta_mins <= 60:
             candidates.append(
                 (
@@ -206,22 +507,29 @@ def evaluate_and_send_for_user(
                     "Task due in 1 hour",
                     f"'{t['title']}' is due around {due_hour:02d}:{due_minute:02d}.",
                     "/tasks",
+                    {"kind": "task_due_1h", "task_id": int(t["id"])},
+                    False,
                 )
             )
 
-    if evening_on and hm >= (settings.daily_review_hour, settings.daily_review_minute):
+    if (evening_on and hm >= (e_t.hour, e_t.minute)) or "evening" in force_set:
+        e_title, e_body, e_payload = _build_evening_message(
+            conn, today_date=today_date, tz_name=tz_name
+        )
         candidates.append(
             (
                 "evening_checkin",
                 f"{user_id}:evening:{today_str}",
-                "Sensei — Evening Check-in",
-                "Mark what got done today and move any unfinished work cleanly.",
+                e_title,
+                e_body,
                 "/today",
+                e_payload,
+                "evening" in force_set,
             )
         )
 
     if exam_on:
-        in_3_days = (now_local.date() + timedelta(days=3)).isoformat()
+        in_3_days = (today_date + timedelta(days=3)).isoformat()
         exams = conn.execute(
             """
             SELECT a.id, a.title, a.exam_date, c.code
@@ -238,40 +546,35 @@ def evaluate_and_send_for_user(
                     f"Exam in 3 days: {ex['code']}",
                     f"{ex['title']} is scheduled for {ex['exam_date']}. Check your revision queue.",
                     "/study",
+                    {"kind": "exam_3_days", "assessment_id": int(ex["id"])},
+                    False,
                 )
             )
 
     if not candidates:
         return []
 
-    if is_within_quiet_hours(now_local, quiet_start, quiet_end):
+    if is_within_quiet_hours(local_dt, quiet_start, quiet_end) and not force_set:
         results: list[NotificationDeliveryRead] = []
         now_iso = _utc_now_iso()
-        for notif_type, dedupe_key, title, body, _url in candidates:
+        for notif_type, dedupe_key, title, body, url, payload_meta, _force in candidates:
             if conn.execute("SELECT 1 FROM notification_deliveries WHERE dedupe_key = ?", (dedupe_key,)).fetchone():
                 continue
             cur = conn.execute(
                 """
-                INSERT INTO notification_deliveries (user_id, notification_type, dedupe_key, title, body, status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'skipped_quiet_hours', ?)
+                INSERT INTO notification_deliveries
+                    (user_id, notification_type, dedupe_key, title, body, status, action_url, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, 'skipped_quiet_hours', ?, ?, ?)
                 """,
-                (user_id, notif_type, dedupe_key, title, body, now_iso),
+                (user_id, notif_type, dedupe_key, title, body, url, json.dumps(payload_meta), now_iso),
             )
-            results.append(
-                NotificationDeliveryRead(
-                    id=int(cur.lastrowid),
-                    notification_type=notif_type,
-                    title=title,
-                    body=body,
-                    status="skipped_quiet_hours",
-                    created_at=now_iso,
-                )
-            )
+            row = conn.execute("SELECT * FROM notification_deliveries WHERE id = ?", (cur.lastrowid,)).fetchone()
+            results.append(_row_to_delivery(row))
         return results
 
     sent: list[NotificationDeliveryRead] = []
-    for notif_type, dedupe_key, title, body, url in candidates:
-        res = _deliver_web_push(
+    for notif_type, dedupe_key, title, body, url, payload_meta, is_forced in candidates:
+        res = _deliver_notification(
             conn,
             user_id=user_id,
             notif_type=notif_type,
@@ -279,8 +582,10 @@ def evaluate_and_send_for_user(
             title=title,
             body=body,
             url=url,
+            payload_meta=payload_meta,
             settings=settings,
             sender_fn=sender_fn,
+            force=is_forced,
         )
         if res is not None:
             sent.append(res)
@@ -293,14 +598,350 @@ def dispatch_due_notifications(
     now_local: datetime,
     settings: Settings,
 ) -> list[NotificationDeliveryRead]:
-    """Dispatch notifications across all users with registered push subscriptions."""
-    user_ids = [
-        int(r["user_id"])
-        for r in conn.execute("SELECT DISTINCT user_id FROM push_subscriptions").fetchall()
-    ]
+    """Evaluate due routine & reminder notifications across all users (with or without push subs)."""
+    user_rows = conn.execute("SELECT id FROM users ORDER BY id ASC").fetchall()
     all_results: list[NotificationDeliveryRead] = []
-    for uid in user_ids:
+    for r in user_rows:
         all_results.extend(
-            evaluate_and_send_for_user(conn, user_id=uid, now_local=now_local, settings=settings)
+            evaluate_and_send_for_user(
+                conn, user_id=int(r["id"]), now_local=now_local, settings=settings
+            )
         )
     return all_results
+
+
+def get_in_app_notification_center(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    settings: Settings,
+    now_local: datetime | None = None,
+) -> InAppNotificationCenterRead:
+    """Return live 7 AM / 10 PM in-app cards (even when push is blocked) plus notification history."""
+    routine = get_routine_settings(conn, user_id, settings)
+    tz_name, user_tz = _resolve_tz(routine.routine_timezone, settings.timezone)
+    current = (
+        now_local.astimezone(user_tz)
+        if (now_local and now_local.tzinfo)
+        else (now_local.replace(tzinfo=user_tz) if now_local else datetime.now(user_tz))
+    )
+
+    evaluate_and_send_for_user(conn, user_id=user_id, now_local=current, settings=settings)
+
+    today_date = current.date()
+    today_str = today_date.isoformat()
+    user_row = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+    user_name = str(user_row["name"]) if user_row else ""
+
+    morning_row = conn.execute(
+        "SELECT * FROM notification_deliveries WHERE dedupe_key = ?",
+        (f"{user_id}:morning:{today_str}",),
+    ).fetchone()
+    morning_card: InAppRoutineCard | None = None
+    if morning_row is not None and morning_row["dismissed_at"] is None:
+        m_title, m_body, m_payload = _build_morning_message(
+            conn, user_name=user_name, today_date=today_date, tz_name=tz_name
+        )
+        morning_card = InAppRoutineCard(
+            notification_id=int(morning_row["id"]),
+            kind="morning_plan",
+            title=m_title,
+            body=m_body,
+            actions=[RoutineActionButton(**a) for a in m_payload.get("actions", [])],
+            items=[EveningRoutineTaskRef(**it) for it in m_payload.get("items", [])],
+            is_empty=bool(m_payload.get("is_empty", False)),
+            all_done=bool(m_payload.get("all_done", False)),
+            total_today_count=int(m_payload.get("total_today_count", 0)),
+            done_today_count=int(m_payload.get("done_today_count", 0)),
+            created_at=str(morning_row["created_at"]),
+        )
+
+    evening_row = conn.execute(
+        "SELECT * FROM notification_deliveries WHERE dedupe_key = ?",
+        (f"{user_id}:evening:{today_str}",),
+    ).fetchone()
+    evening_card: InAppRoutineCard | None = None
+    if evening_row is not None and evening_row["dismissed_at"] is None:
+        e_title, e_body, e_payload = _build_evening_message(
+            conn, today_date=today_date, tz_name=tz_name
+        )
+        kind = "all_done" if e_payload.get("all_done") else "evening_checkin"
+        evening_card = InAppRoutineCard(
+            notification_id=int(evening_row["id"]),
+            kind=kind,
+            title=e_title,
+            body=e_body,
+            actions=[RoutineActionButton(**a) for a in e_payload.get("actions", [])],
+            items=[EveningRoutineTaskRef(**it) for it in e_payload.get("items", [])],
+            is_empty=bool(e_payload.get("is_empty", False)),
+            all_done=bool(e_payload.get("all_done", False)),
+            total_today_count=int(e_payload.get("total_today_count", 0)),
+            done_today_count=int(e_payload.get("done_today_count", 0)),
+            created_at=str(evening_row["created_at"]),
+        )
+
+    feed_rows = conn.execute(
+        """
+        SELECT * FROM notification_deliveries
+        WHERE user_id = ?
+        ORDER BY id DESC
+        LIMIT 30
+        """,
+        (user_id,),
+    ).fetchall()
+    feed = [_row_to_delivery(r) for r in feed_rows]
+    unseen_count = sum(1 for item in feed if item.seen_at is None)
+
+    return InAppNotificationCenterRead(
+        routine_date=today_str,
+        timezone=tz_name,
+        morning_plan_time=routine.morning_plan_time,
+        evening_checkin_time=routine.evening_checkin_time,
+        unseen_count=unseen_count,
+        morning_card=morning_card,
+        evening_card=evening_card,
+        feed=feed,
+    )
+
+
+def mark_notifications_seen(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    notification_ids: list[int] | None = None,
+) -> int:
+    now = _utc_now_iso()
+    if notification_ids:
+        placeholders = ",".join("?" for _ in notification_ids)
+        cur = conn.execute(
+            f"""
+            UPDATE notification_deliveries
+            SET seen_at = COALESCE(seen_at, ?)
+            WHERE user_id = ? AND id IN ({placeholders})
+            """,
+            (now, user_id, *notification_ids),
+        )
+    else:
+        cur = conn.execute(
+            """
+            UPDATE notification_deliveries
+            SET seen_at = COALESCE(seen_at, ?)
+            WHERE user_id = ? AND seen_at IS NULL
+            """,
+            (now, user_id),
+        )
+    return int(cur.rowcount)
+
+
+def dismiss_notification(conn: sqlite3.Connection, *, user_id: int, notification_id: int) -> None:
+    now = _utc_now_iso()
+    cur = conn.execute(
+        """
+        UPDATE notification_deliveries
+        SET dismissed_at = COALESCE(dismissed_at, ?),
+            seen_at = COALESCE(seen_at, ?)
+        WHERE user_id = ? AND id = ?
+        """,
+        (now, now, user_id, notification_id),
+    )
+    if cur.rowcount == 0:
+        raise NotFoundError(f"Notification {notification_id} not found.")
+
+
+def handle_evening_routine_action(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    payload: EveningRoutineActionRequest,
+    settings: Settings,
+) -> EveningRoutineActionResponse:
+    """Process 10 PM check-in responses ('all_done', 'some_done', 'not_yet') with automatic carry-over."""
+    routine = get_routine_settings(conn, user_id, settings)
+    tz_name, user_tz = _resolve_tz(routine.routine_timezone, settings.timezone)
+    ref_date = (
+        date.fromisoformat(payload.routine_date[:10])
+        if payload.routine_date
+        else datetime.now(user_tz).date()
+    )
+    today_str = ref_date.isoformat()
+    tomorrow = ref_date + timedelta(days=1)
+    tomorrow_str = tomorrow.isoformat()
+    now = _utc_now_iso()
+
+    checklist = tasks_service.list_today_checklist(conn, today_date=ref_date, timezone_name=tz_name)
+    unticked = [t for t in checklist.tasks if t.status != "completed"]
+    unticked_ids = {t.id for t in unticked}
+
+    completed_now = 0
+    carried_titles: list[str] = []
+
+    if payload.mode == "all_done":
+        for t in unticked:
+            tasks_service.update_task(conn, t.id, TaskUpdate(status="completed"))
+            completed_now += 1
+        total_done = checklist.done_count + completed_now
+        summary_msg = f"All {total_done} done today."
+        reflection = "All done"
+    elif payload.mode == "some_done":
+        done_ids = {int(tid) for tid in payload.completed_task_ids if int(tid) in unticked_ids}
+        for tid in done_ids:
+            tasks_service.update_task(conn, tid, TaskUpdate(status="completed"))
+            completed_now += 1
+
+        remaining = [t for t in unticked if t.id not in done_ids]
+        for t in remaining:
+            carried_titles.append(t.title)
+            conn.execute(
+                """
+                UPDATE tasks
+                SET carried_over_from = COALESCE(carried_over_from, due_date, ?),
+                    due_date = ?,
+                    status = 'pending',
+                    carried_over = 1,
+                    slip_count = slip_count + 1,
+                    last_slipped_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (today_str, tomorrow_str, now, now, t.id),
+            )
+        summary_msg = (
+            f"Marked {completed_now} done and carried over {len(carried_titles)} item(s) to {tomorrow_str}."
+            if carried_titles
+            else f"Marked {completed_now} done. Everything on today's list is finished."
+        )
+        reflection = payload.custom_note.strip() or payload.reason.strip() or f"Completed {completed_now} item(s)"
+    else:
+        reason_text = payload.custom_note.strip() or payload.reason.strip() or "Not finished yet"
+        for t in unticked:
+            carried_titles.append(t.title)
+            conn.execute(
+                """
+                UPDATE tasks
+                SET carried_over_from = COALESCE(carried_over_from, due_date, ?),
+                    due_date = ?,
+                    status = 'pending',
+                    carried_over = 1,
+                    slip_count = slip_count + 1,
+                    last_slipped_at = ?,
+                    checkin_reason = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (today_str, tomorrow_str, now, reason_text, now, t.id),
+            )
+        summary_msg = (
+            f"Carried over {len(carried_titles)} item(s) to {tomorrow_str} ({reason_text})."
+            if carried_titles
+            else "No unticked items left to carry over."
+        )
+        reflection = reason_text
+
+    remaining_json = json.dumps(
+        [
+            {
+                "task_id": t.id,
+                "title": t.title,
+                "course_category": t.course_category,
+                "priority": t.priority,
+                "due_date": tomorrow_str,
+                "estimated_minutes": t.estimated_minutes,
+                "slip_count": t.slip_count + 1,
+            }
+            for t in unticked
+            if t.title in carried_titles
+        ]
+    )
+    conn.execute(
+        """
+        INSERT INTO daily_reviews (
+            review_date, completed_count, incomplete_count, prompt_text,
+            incomplete_tasks_json, user_reflection, status, created_at, reviewed_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 'reviewed', ?, ?)
+        ON CONFLICT(review_date) DO UPDATE SET
+            completed_count = excluded.completed_count,
+            incomplete_count = excluded.incomplete_count,
+            incomplete_tasks_json = excluded.incomplete_tasks_json,
+            user_reflection = excluded.user_reflection,
+            status = 'reviewed',
+            reviewed_at = excluded.reviewed_at
+        """,
+        (
+            today_str,
+            checklist.done_count + completed_now,
+            len(carried_titles),
+            summary_msg,
+            remaining_json,
+            reflection,
+            now,
+            now,
+        ),
+    )
+
+    conn.execute(
+        """
+        UPDATE notification_deliveries
+        SET dismissed_at = COALESCE(dismissed_at, ?),
+            seen_at = COALESCE(seen_at, ?)
+        WHERE dedupe_key = ?
+        """,
+        (now, now, f"{user_id}:evening:{today_str}"),
+    )
+
+    if carried_titles:
+        preview = ", ".join(carried_titles[:5])
+        if len(carried_titles) > 5:
+            preview += f", and {len(carried_titles) - 5} more"
+        conn.execute(
+            """
+            INSERT INTO notification_deliveries
+                (user_id, notification_type, dedupe_key, title, body, status, action_url, payload_json, created_at)
+            VALUES (?, 'carry_over', ?, ?, ?, 'in_app_only', '/tasks', ?, ?)
+            ON CONFLICT(dedupe_key) DO UPDATE SET
+                title = excluded.title,
+                body = excluded.body,
+                payload_json = excluded.payload_json,
+                seen_at = NULL,
+                created_at = excluded.created_at
+            """,
+            (
+                user_id,
+                f"{user_id}:carry_over:{tomorrow_str}",
+                f"Carried over {len(carried_titles)} item(s) to tomorrow",
+                f"{preview} ({reflection})",
+                json.dumps({"titles": carried_titles, "reason": reflection}),
+                now,
+            ),
+        )
+    elif payload.mode == "all_done" or (checklist.total_count > 0 and completed_now > 0):
+        conn.execute(
+            """
+            INSERT INTO notification_deliveries
+                (user_id, notification_type, dedupe_key, title, body, status, action_url, payload_json, created_at)
+            VALUES (?, 'all_done', ?, ?, ?, 'in_app_only', '/today', ?, ?)
+            ON CONFLICT(dedupe_key) DO UPDATE SET
+                title = excluded.title,
+                body = excluded.body,
+                payload_json = excluded.payload_json,
+                seen_at = NULL,
+                created_at = excluded.created_at
+            """,
+            (
+                user_id,
+                f"{user_id}:all_done:{today_str}",
+                f"All {checklist.done_count + completed_now} done today.",
+                "Everything on today's list is finished.",
+                json.dumps({"completed_count": checklist.done_count + completed_now}),
+                now,
+            ),
+        )
+
+    return EveningRoutineActionResponse(
+        mode=payload.mode,
+        completed_count=completed_now,
+        carried_over_count=len(carried_titles),
+        carried_over_titles=carried_titles,
+        message=summary_msg,
+        next_due_date=tomorrow_str,
+    )

@@ -794,11 +794,12 @@ def submit_evening_review(
             conn.execute(
                 f"""
                 UPDATE tasks
-                SET due_date = ?, status = 'pending', slip_count = slip_count + 1,
-                    last_slipped_at = ?, updated_at = ?
+                SET carried_over_from = COALESCE(carried_over_from, due_date, ?),
+                    due_date = ?, status = 'pending', slip_count = slip_count + 1,
+                    carried_over = 1, last_slipped_at = ?, updated_at = ?
                 WHERE id IN ({placeholders}) AND status IN ('pending', 'in_progress', 'missed')
                 """,
-                (target_move_date.isoformat(), now, now, *ids),
+                (date_str, target_move_date.isoformat(), now, now, *ids),
             )
 
         refreshed = conn.execute(
@@ -1094,9 +1095,12 @@ def ensure_daily_rollover(conn: sqlite3.Connection, *, current_date: date) -> di
     """
     Idempotent IST midnight rollover check.
 
-    Deduplicates any duplicate active recurring tasks on the same title/category/recurrence/due_date
-    without dropping unfinished work.
+    Deduplicates any duplicate active recurring tasks without dropping unfinished work,
+    and carries forward any unfinished prior-day tasks onto today's list marked `carried_over`.
     """
+    today_iso = current_date.isoformat()
+    now_iso = _utc_now_iso()
+
     dup_rows = conn.execute(
         """
         SELECT MIN(id) AS keep_id, title, course_category, recurrence, COALESCE(due_date, '') AS dd, COUNT(*) AS cnt
@@ -1122,17 +1126,73 @@ def ensure_daily_rollover(conn: sqlite3.Connection, *, current_date: date) -> di
         )
         removed += cur.rowcount
 
+    # Automatically roll over unfinished prior-day tasks to today and mark carried over
+    to_carry = conn.execute(
+        """
+        SELECT id, title, due_date
+        FROM tasks
+        WHERE due_date IS NOT NULL
+          AND due_date < ?
+          AND status IN ('pending', 'in_progress', 'missed')
+        ORDER BY due_date ASC, id ASC
+        """,
+        (today_iso,),
+    ).fetchall()
+
+    carried_titles: list[str] = []
+    if to_carry:
+        carried_titles = [str(r["title"]) for r in to_carry]
+        conn.execute(
+            """
+            UPDATE tasks
+            SET carried_over_from = COALESCE(carried_over_from, due_date),
+                due_date = ?,
+                status = 'pending',
+                carried_over = 1,
+                slip_count = slip_count + 1,
+                last_slipped_at = ?,
+                updated_at = ?
+            WHERE due_date IS NOT NULL
+              AND due_date < ?
+              AND status IN ('pending', 'in_progress', 'missed')
+            """,
+            (today_iso, now_iso, now_iso, today_iso),
+        )
+        user_rows = conn.execute("SELECT id FROM users").fetchall()
+        preview = ", ".join(carried_titles[:5])
+        if len(carried_titles) > 5:
+            preview += f", and {len(carried_titles) - 5} more"
+        for u in user_rows:
+            uid = int(u["id"])
+            dedupe_key = f"{uid}:carry_over:{today_iso}"
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO notification_deliveries
+                    (user_id, notification_type, dedupe_key, title, body, status, action_url, payload_json, created_at)
+                VALUES (?, 'carry_over', ?, ?, ?, 'in_app_only', '/today', ?, ?)
+                """,
+                (
+                    uid,
+                    dedupe_key,
+                    f"Carried over {len(carried_titles)} item(s) to today",
+                    preview,
+                    json.dumps({"titles": carried_titles[:10], "count": len(carried_titles)}),
+                    now_iso,
+                ),
+            )
+
     active_count = conn.execute(
         "SELECT COUNT(*) FROM tasks WHERE status IN ('pending', 'in_progress', 'missed')"
     ).fetchone()[0]
     overdue_count = conn.execute(
         "SELECT COUNT(*) FROM tasks WHERE status IN ('pending', 'in_progress', 'missed') AND due_date < ?",
-        (current_date.isoformat(),),
+        (today_iso,),
     ).fetchone()[0]
     return {
         "active_tasks": int(active_count),
         "overdue_tasks": int(overdue_count),
         "duplicates_cleaned": int(removed),
+        "carried_over_count": len(carried_titles),
     }
 
 

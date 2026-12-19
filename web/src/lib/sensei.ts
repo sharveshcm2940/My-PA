@@ -18,10 +18,120 @@ export interface TaskItem {
   notes: string;
   slip_count: number;
   last_slipped_at: string | null;
+  carried_over?: boolean;
+  carried_over_from?: string | null;
+  checkin_reason?: string;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
   spawned_next_task_id?: number | null;
+}
+
+export interface BrainDumpItemDraft {
+  title: string;
+  course_category: string;
+  estimated_minutes: number;
+  due_date: string;
+  priority: TaskPriority;
+}
+
+export interface BrainDumpParseResponse {
+  items: BrainDumpItemDraft[];
+  needs_clarification: boolean;
+  clarification_question: string | null;
+  source: 'llm' | 'llm_repaired' | 'fallback' | 'clarify';
+  duplicates_removed: number;
+  category_suggestions: string[];
+}
+
+export interface BrainDumpConfirmResponse {
+  created: TaskItem[];
+  count: number;
+}
+
+export interface TodayChecklistRead {
+  date: string;
+  tasks: TaskItem[];
+  total_count: number;
+  done_count: number;
+  remaining_titles: string[];
+  all_done: boolean;
+}
+
+export interface RoutineSettingsRead {
+  morning_plan_time: string;
+  evening_checkin_time: string;
+  routine_timezone: string;
+  notifications_enabled: boolean;
+  morning_plan_notify: boolean;
+  evening_checkin_notify: boolean;
+  exam_reminder_notify: boolean;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+}
+
+export interface EveningRoutineTaskRef {
+  id: number;
+  title: string;
+  course_category: string;
+  estimated_minutes: number;
+  due_date: string | null;
+  carried_over: boolean;
+}
+
+export interface InAppRoutineCard {
+  notification_id: number;
+  kind: 'morning_plan' | 'evening_checkin' | 'all_done';
+  title: string;
+  body: string;
+  actions: { action: string; title: string }[];
+  items: EveningRoutineTaskRef[];
+  is_empty: boolean;
+  all_done: boolean;
+  total_today_count: number;
+  done_today_count: number;
+  created_at: string;
+}
+
+export interface NotificationDeliveryRead {
+  id: number;
+  notification_type:
+    | 'morning_plan'
+    | 'task_due_1h'
+    | 'evening_checkin'
+    | 'exam_3_days'
+    | 'carry_over'
+    | 'all_done';
+  title: string;
+  body: string;
+  status: 'sent' | 'in_app_only' | 'skipped_quiet_hours' | 'failed';
+  action_url: string;
+  payload: Record<string, unknown>;
+  seen_at: string | null;
+  dismissed_at: string | null;
+  created_at: string;
+}
+
+export interface InAppNotificationCenterRead {
+  routine_date: string;
+  timezone: string;
+  morning_plan_time: string;
+  evening_checkin_time: string;
+  unseen_count: number;
+  morning_card: InAppRoutineCard | null;
+  evening_card: InAppRoutineCard | null;
+  feed: NotificationDeliveryRead[];
+}
+
+export type EveningRoutineMode = 'all_done' | 'some_done' | 'not_yet';
+
+export interface EveningRoutineActionResponse {
+  mode: EveningRoutineMode;
+  completed_count: number;
+  carried_over_count: number;
+  carried_over_titles: string[];
+  message: string;
+  next_due_date: string;
 }
 
 export interface CourseItem {
@@ -144,6 +254,7 @@ export interface ChatMessageRead {
   created_at: string;
   retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
   assigned_actions?: ChatAssignedAction[];
+  draft_checklist?: BrainDumpParseResponse | null;
 }
 
 export interface ChatSessionRead {
@@ -353,6 +464,68 @@ export function deleteTask(taskId: number) {
   return apiFetch<null>(`/tasks/${taskId}`, { method: 'DELETE' });
 }
 
+export function getTodayChecklist(todayDate?: string) {
+  const qs = todayDate ? `?today_date=${encodeURIComponent(todayDate)}` : '';
+  return apiFetch<TodayChecklistRead>(`/tasks/today${qs}`);
+}
+
+export function parseBrainDump(text: string, defaultDueDate?: string) {
+  return apiFetch<BrainDumpParseResponse>('/tasks/brain-dump/parse', {
+    method: 'POST',
+    body: JSON.stringify({
+      text,
+      default_due_date: defaultDueDate ?? null,
+    }),
+  });
+}
+
+export function confirmBrainDump(items: BrainDumpItemDraft[]) {
+  return apiFetch<BrainDumpConfirmResponse>('/tasks/brain-dump/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function getInAppNotifications() {
+  return apiFetch<InAppNotificationCenterRead>('/notifications/in-app');
+}
+
+export function markNotificationsSeen() {
+  return apiFetch<{ message: string }>('/notifications/in-app/seen', {
+    method: 'POST',
+  });
+}
+
+export function dismissInAppNotification(notificationId: number) {
+  return apiFetch<{ message: string }>(`/notifications/in-app/${notificationId}/dismiss`, {
+    method: 'POST',
+  });
+}
+
+export function submitEveningRoutineAction(payload: {
+  mode: EveningRoutineMode;
+  completed_task_ids?: number[];
+  reason?: string;
+  custom_note?: string;
+  routine_date?: string;
+}) {
+  return apiFetch<EveningRoutineActionResponse>('/notifications/routine/evening-response', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getRoutineSettings() {
+  return apiFetch<RoutineSettingsRead>('/notifications/routine');
+}
+
+export function updateRoutineSettings(payload: Partial<RoutineSettingsRead>) {
+  return apiFetch<RoutineSettingsRead>('/notifications/routine', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getTodayPlan(freeHours?: number) {
   const qs = new URLSearchParams({ auto_generate: 'true' });
   if (freeHours !== undefined) qs.set('free_hours', String(freeHours));
@@ -434,10 +607,17 @@ export function getChatHistory(sessionId: string) {
 }
 
 export async function streamSenseiChat(
-  payload: { message: string; session_id: string; include_memory?: boolean; think_harder?: boolean },
+  payload: {
+    message: string;
+    session_id: string;
+    include_memory?: boolean;
+    think_harder?: boolean;
+    preview_brain_dump?: boolean;
+  },
   handlers: {
     onToken: (token: string) => void;
     onActions?: (actions: ChatAssignedAction[]) => void;
+    onDraftChecklist?: (draft: BrainDumpParseResponse) => void;
     onDone?: (retrievedMemories: { id: number; kind: string; title: string; score: number }[]) => void;
     signal?: AbortSignal;
   },
@@ -513,16 +693,19 @@ export async function streamSenseiChat(
           const jsonStr = line.slice(5).trim();
           if (!jsonStr) continue;
           const evt = JSON.parse(jsonStr) as {
-            type: 'token' | 'actions' | 'done' | 'error';
+            type: 'token' | 'actions' | 'draft_checklist' | 'done' | 'error';
             content?: string;
             message?: string;
             actions?: ChatAssignedAction[];
+            draft?: BrainDumpParseResponse;
             retrieved_memories?: { id: number; kind: string; title: string; score: number }[];
           };
           if (evt.type === 'token' && evt.content) {
             handlers.onToken(evt.content);
           } else if (evt.type === 'actions' && evt.actions) {
             handlers.onActions?.(evt.actions);
+          } else if (evt.type === 'draft_checklist' && evt.draft) {
+            handlers.onDraftChecklist?.(evt.draft);
           } else if (evt.type === 'error') {
             throw new ApiError(evt.message || 'Ollama stream interrupted.', 503, 'stream_error');
           } else if (evt.type === 'done') {

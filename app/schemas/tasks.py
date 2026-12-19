@@ -49,7 +49,50 @@ class TaskRead(BaseModel):
     notes: str
     slip_count: int = 0
     last_slipped_at: str | None = None
+    carried_over: bool = False
+    carried_over_from: str | None = None
+    checkin_reason: str = ""
     completed_at: str | None
     created_at: str
     updated_at: str
     spawned_next_task_id: int | None = None
+
+
+class BrainDumpParseRequest(BaseModel):
+    text: str = Field(default="", max_length=8000)
+    default_due_date: date | None = None
+
+
+class BrainDumpItemDraft(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    course_category: str = Field(default="general", min_length=1, max_length=80)
+    estimated_minutes: int = Field(default=30, ge=5, le=600)
+    due_date: date
+    priority: TaskPriority = "medium"
+
+
+class BrainDumpParseResponse(BaseModel):
+    items: list[BrainDumpItemDraft] = Field(default_factory=list)
+    needs_clarification: bool = False
+    clarification_question: str | None = None
+    source: Literal["llm", "llm_repaired", "fallback", "clarify"] = "fallback"
+    duplicates_removed: int = 0
+    category_suggestions: list[str] = Field(default_factory=list)
+
+
+class BrainDumpConfirmRequest(BaseModel):
+    items: list[BrainDumpItemDraft] = Field(..., min_length=1, max_length=60)
+
+
+class BrainDumpConfirmResponse(BaseModel):
+    created: list[TaskRead]
+    count: int
+
+
+class TodayChecklistRead(BaseModel):
+    date: str
+    tasks: list[TaskRead]
+    total_count: int
+    done_count: int
+    remaining_titles: list[str]
+    all_done: bool

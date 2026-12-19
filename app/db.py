@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     notes TEXT NOT NULL DEFAULT '',
     slip_count INTEGER NOT NULL DEFAULT 0,
     last_slipped_at TEXT,
+    carried_over INTEGER NOT NULL CHECK(carried_over IN (0, 1)) DEFAULT 0,
+    carried_over_from TEXT,
+    checkin_reason TEXT NOT NULL DEFAULT '',
     completed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -398,6 +401,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
     exam_reminder_notify INTEGER NOT NULL CHECK(exam_reminder_notify IN (0, 1)) DEFAULT 1,
     quiet_hours_start TEXT NOT NULL DEFAULT '22:30',
     quiet_hours_end TEXT NOT NULL DEFAULT '07:00',
+    routine_timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    morning_plan_time TEXT NOT NULL DEFAULT '07:00',
+    evening_checkin_time TEXT NOT NULL DEFAULT '22:00',
     updated_at TEXT NOT NULL
 );
 
@@ -416,11 +422,15 @@ CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS notification_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    notification_type TEXT NOT NULL CHECK(notification_type IN ('morning_plan', 'task_due_1h', 'evening_checkin', 'exam_3_days')),
+    notification_type TEXT NOT NULL CHECK(notification_type IN ('morning_plan', 'task_due_1h', 'evening_checkin', 'exam_3_days', 'carry_over', 'all_done')),
     dedupe_key TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('sent', 'skipped_quiet_hours', 'failed')) DEFAULT 'sent',
+    status TEXT NOT NULL CHECK(status IN ('sent', 'in_app_only', 'skipped_quiet_hours', 'failed')) DEFAULT 'sent',
+    action_url TEXT NOT NULL DEFAULT '/today',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    seen_at TEXT,
+    dismissed_at TEXT,
     created_at TEXT NOT NULL
 );
 """
@@ -450,6 +460,50 @@ def _migrate_tables(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tasks ADD COLUMN slip_count INTEGER NOT NULL DEFAULT 0")
     if "last_slipped_at" not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN last_slipped_at TEXT")
+    if "carried_over" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN carried_over INTEGER NOT NULL DEFAULT 0")
+    if "carried_over_from" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN carried_over_from TEXT")
+    if "checkin_reason" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN checkin_reason TEXT NOT NULL DEFAULT ''")
+
+    settings_cols = {row["name"] for row in conn.execute("PRAGMA table_info(user_settings)").fetchall()}
+    if settings_cols:
+        if "routine_timezone" not in settings_cols:
+            conn.execute("ALTER TABLE user_settings ADD COLUMN routine_timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata'")
+        if "morning_plan_time" not in settings_cols:
+            conn.execute("ALTER TABLE user_settings ADD COLUMN morning_plan_time TEXT NOT NULL DEFAULT '07:00'")
+        if "evening_checkin_time" not in settings_cols:
+            conn.execute("ALTER TABLE user_settings ADD COLUMN evening_checkin_time TEXT NOT NULL DEFAULT '22:00'")
+
+    nd_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notification_deliveries'"
+    ).fetchone()
+    if nd_row is not None and "'in_app_only'" not in str(nd_row["sql"]):
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        conn.executescript(
+            """
+            CREATE TABLE notification_deliveries_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                notification_type TEXT NOT NULL CHECK(notification_type IN ('morning_plan', 'task_due_1h', 'evening_checkin', 'exam_3_days', 'carry_over', 'all_done')),
+                dedupe_key TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('sent', 'in_app_only', 'skipped_quiet_hours', 'failed')) DEFAULT 'sent',
+                action_url TEXT NOT NULL DEFAULT '/today',
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                seen_at TEXT,
+                dismissed_at TEXT,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO notification_deliveries_new (id, user_id, notification_type, dedupe_key, title, body, status, created_at)
+            SELECT id, user_id, notification_type, dedupe_key, title, body, status, created_at FROM notification_deliveries;
+            DROP TABLE notification_deliveries;
+            ALTER TABLE notification_deliveries_new RENAME TO notification_deliveries;
+            """
+        )
+        conn.execute("PRAGMA foreign_keys = ON;")
 
     course_cols = {row["name"] for row in conn.execute("PRAGMA table_info(courses)").fetchall()}
     if "study_hours_estimate" not in course_cols:

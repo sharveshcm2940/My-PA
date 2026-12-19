@@ -18,6 +18,7 @@ from app.exceptions import SenseiError
 from app.schemas.chat import ChatMessageRead, ChatRequest, ChatSessionRead
 from app.services import (
     academics_service,
+    brain_dump_service,
     chat_actions,
     intent_router,
     memory_service,
@@ -706,6 +707,51 @@ async def prepare_and_stream_chat(
     req_started = time.perf_counter()
     clean_message = payload.message.strip()
     ref_date = datetime.now(scheduler_service.get_tz(settings.timezone)).date()
+
+    # 0. Brain dump to editable checklist preview (before saving)
+    is_legacy_assign = chat_actions._has_explicit_assignment_intent(clean_message)
+    should_parse_dump = payload.preview_brain_dump or (
+        not is_legacy_assign and brain_dump_service.looks_like_brain_dump(clean_message)
+    )
+    if should_parse_dump:
+        draft = await brain_dump_service.parse_brain_dump(
+            conn,
+            clean_message,
+            ollama_client,
+            default_due_date=ref_date,
+            timezone_name=settings.timezone,
+        )
+        if draft.needs_clarification:
+            reply_text = draft.clarification_question or "Which specific tasks should I add to today's checklist?"
+        else:
+            dup_note = (
+                f" Skipped {draft.duplicates_removed} duplicate(s)."
+                if draft.duplicates_removed > 0
+                else ""
+            )
+            reply_text = (
+                f"Split your brain dump into {len(draft.items)} checklist item(s).{dup_note} "
+                "Edit titles, categories, or times below, then tap Add all to today."
+            )
+        conn.execute(
+            "INSERT INTO chat_messages (user_id, session_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
+            (user_id, payload.session_id, clean_message, _utc_now_iso()),
+        )
+        conn.execute(
+            "INSERT INTO chat_messages (user_id, session_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
+            (user_id, payload.session_id, reply_text, _utc_now_iso()),
+        )
+        conn.commit()
+        draft_payload = draft.model_dump(mode="json")
+
+        async def _draft_sse() -> AsyncIterator[str]:
+            if not draft.needs_clarification and draft.items:
+                yield f"data: {json.dumps({'type': 'draft_checklist', 'draft': draft_payload})}\n\n"
+            yield f"data: {json.dumps({'type': 'token', 'content': reply_text})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'session_id': payload.session_id, 'actions': [], 'retrieved_memories': [], 'draft_checklist': draft_payload if not draft.needs_clarification else None})}\n\n"
+
+        return _draft_sse()
+
     assigned_actions = chat_actions.apply_chat_assignments(conn, clean_message, ref_date=ref_date)
 
     # 1. Pure code intent fast-path (greetings, tasks, next exam, CGPA, target SGPA, nav, attendance, streak)

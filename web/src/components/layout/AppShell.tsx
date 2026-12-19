@@ -25,6 +25,7 @@ import {
   type TaskPriority,
   type TaskRecurrence,
 } from '../../lib/sensei';
+import { NotificationCenterBell } from '../NotificationCenterBell';
 import { Button, InputField, PaperCard, SelectField, SenseiLogoMark } from '../ui';
 
 const PRIMARY_NAV = [
@@ -218,6 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="font-heading text-lg font-bold">Sensei</span>
         </NavLink>
         <div className="flex items-center gap-2">
+          <NotificationCenterBell />
           <NavLink
             to="/chat"
             className="rounded-[6px] border border-[var(--color-border-hairline)] px-2.5 py-1 text-sm font-medium text-[var(--color-ink)] no-underline"
@@ -229,8 +231,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Main Content Area */}
       <main className="flex-1 px-4 pb-24 pt-6 md:px-8 md:pb-12 md:pt-8">
-        <div key={location.pathname} className="page-transition mx-auto max-w-[1120px]">
-          {children}
+        <div className="mx-auto max-w-[1120px]">
+          <div className="mb-3 hidden justify-end md:flex">
+            <NotificationCenterBell />
+          </div>
+          <div key={location.pathname} className="page-transition">
+            {children}
+          </div>
         </div>
       </main>
 

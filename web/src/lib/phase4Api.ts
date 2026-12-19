@@ -385,6 +385,9 @@ export interface SettingsPreferencesRead {
   exam_reminder_notify: boolean;
   quiet_hours_start: string;
   quiet_hours_end: string;
+  routine_timezone?: string;
+  morning_plan_time?: string;
+  evening_checkin_time?: string;
   updated_at: string;
 }
 
@@ -681,6 +684,9 @@ export const reviewAndSettingsApi = {
     exam_reminder_notify: boolean;
     quiet_hours_start: string;
     quiet_hours_end: string;
+    routine_timezone: string;
+    morning_plan_time: string;
+    evening_checkin_time: string;
   }>) => apiFetch<SettingsBundleRead>('/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   exportData: () => apiFetch<Record<string, unknown>>('/settings/export'),
   deleteAccount: (confirmEmail: string, password: string) =>

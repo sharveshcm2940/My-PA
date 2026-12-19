@@ -42,11 +42,14 @@ export function SettingsPage() {
   const [weeklyFreeHours, setWeeklyFreeHours] = useState('');
   const [bestStudyTime, setBestStudyTime] = useState('morning');
 
-  // Notifications & quiet hours
+  // Notifications, routine times & quiet hours
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [morningNotify, setMorningNotify] = useState(true);
   const [eveningNotify, setEveningNotify] = useState(true);
   const [examNotify, setExamNotify] = useState(true);
+  const [morningPlanTime, setMorningPlanTime] = useState('07:00');
+  const [eveningCheckinTime, setEveningCheckinTime] = useState('22:00');
+  const [routineTimezone, setRoutineTimezone] = useState('Asia/Kolkata');
   const [quietStart, setQuietStart] = useState('22:30');
   const [quietEnd, setQuietEnd] = useState('07:00');
 
@@ -75,6 +78,9 @@ export function SettingsPage() {
       setMorningNotify(data.preferences.morning_plan_notify);
       setEveningNotify(data.preferences.evening_checkin_notify);
       setExamNotify(data.preferences.exam_reminder_notify);
+      setMorningPlanTime(data.preferences.morning_plan_time || '07:00');
+      setEveningCheckinTime(data.preferences.evening_checkin_time || '22:00');
+      setRoutineTimezone(data.preferences.routine_timezone || 'Asia/Kolkata');
       setQuietStart(data.preferences.quiet_hours_start);
       setQuietEnd(data.preferences.quiet_hours_end);
     } catch (err) {
@@ -105,6 +111,9 @@ export function SettingsPage() {
         morning_plan_notify: morningNotify,
         evening_checkin_notify: eveningNotify,
         exam_reminder_notify: examNotify,
+        morning_plan_time: morningPlanTime,
+        evening_checkin_time: eveningCheckinTime,
+        routine_timezone: routineTimezone.trim() || 'Asia/Kolkata',
         quiet_hours_start: quietStart,
         quiet_hours_end: quietEnd,
       });
@@ -245,8 +254,8 @@ export function SettingsPage() {
           <div className="flex flex-col gap-2.5 text-sm">
             {[
               { label: 'Enable study reminders', checked: notificationsEnabled, set: setNotificationsEnabled },
-              { label: 'Morning daily plan (7:00 AM IST)', checked: morningNotify, set: setMorningNotify },
-              { label: 'Evening check-in reminder (9:00 PM IST)', checked: eveningNotify, set: setEveningNotify },
+              { label: `Start-of-day list check (${morningPlanTime})`, checked: morningNotify, set: setMorningNotify },
+              { label: `End-of-day check-in (${eveningCheckinTime})`, checked: eveningNotify, set: setEveningNotify },
               { label: 'Upcoming exam alerts (3 days before)', checked: examNotify, set: setExamNotify },
             ].map((item) => (
               <label key={item.label} className="flex cursor-pointer items-center gap-2.5">
@@ -259,6 +268,32 @@ export function SettingsPage() {
                 <span>{item.label}</span>
               </label>
             ))}
+          </div>
+
+          <div className="grid max-w-xl gap-3 pt-1 sm:grid-cols-3">
+            <InputField
+              label="Start-of-day check"
+              type="time"
+              value={morningPlanTime}
+              onChange={(e) => setMorningPlanTime(e.target.value)}
+            />
+            <InputField
+              label="End-of-day check"
+              type="time"
+              value={eveningCheckinTime}
+              onChange={(e) => setEveningCheckinTime(e.target.value)}
+            />
+            <SelectField
+              label="Routine timezone"
+              value={routineTimezone}
+              onChange={(e) => setRoutineTimezone(e.target.value)}
+            >
+              <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+              <option value="UTC">UTC</option>
+              <option value="Asia/Singapore">Asia/Singapore</option>
+              <option value="Europe/London">Europe/London</option>
+              <option value="America/New_York">America/New_York</option>
+            </SelectField>
           </div>
 
           <div className="grid max-w-sm grid-cols-2 gap-3 pt-1">

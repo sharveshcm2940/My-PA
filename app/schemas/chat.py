@@ -11,6 +11,7 @@ class ChatRequest(BaseModel):
     include_memory: bool = True
     memory_top_k: int | None = Field(default=None, ge=1, le=15)
     think_harder: bool = False
+    preview_brain_dump: bool = False
 
 
 class ChatMessageRead(BaseModel):

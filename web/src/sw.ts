@@ -100,7 +100,13 @@ self.addEventListener('sync', (event) => {
 // Web Push notifications
 self.addEventListener('push', (event) => {
   if (!event.data) return;
-  let data: { title?: string; body?: string; url?: string } = {};
+  let data: {
+    title?: string;
+    body?: string;
+    url?: string;
+    tag?: string;
+    actions?: Array<{ action: string; title: string }>;
+  } = {};
   try {
     data = event.data.json();
   } catch {
@@ -113,16 +119,32 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
+      tag: data.tag,
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
       data: { url: targetUrl },
-    }),
+      ...(Array.isArray(data.actions) && data.actions.length > 0
+        ? { actions: data.actions }
+        : {}),
+    } as NotificationOptions),
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data as { url?: string } | undefined)?.url || '/today';
+  let targetUrl = (event.notification.data as { url?: string } | undefined)?.url || '/today';
+  if (event.action === 'add_more') {
+    targetUrl = '/today?focus=quick-dump';
+  } else if (event.action === 'open_list') {
+    targetUrl = '/today';
+  } else if (event.action === 'all_done') {
+    targetUrl = '/today?eveningAction=all_done';
+  } else if (event.action === 'some_done') {
+    targetUrl = '/today?eveningAction=some_done';
+  } else if (event.action === 'not_yet') {
+    targetUrl = '/today?eveningAction=not_yet';
+  }
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
