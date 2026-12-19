@@ -127,3 +127,7 @@
 29. **Automatic Carry-Over & Ordering (`app/services/tasks_service.py`, `app/services/scheduler_service.py`):**
     - `GET /tasks/today` returns Today's checklist ordered by priority (`urgent` -> `high` -> `medium` -> `low`) and `estimated_minutes` ascending, normalizing UTC completion timestamps to IST.
     - `"Some done"`, `"Not yet"` (with 5 reason chips), and midnight rollover (`ensure_daily_rollover`) automatically move unfinished tasks to the next day with `carried_over = 1`, `carried_over_from`, and `checkin_reason`.
+
+30. **Interactive Workflows Replacing Kanban & Maintainable Daily Routine (`web/src/pages/RoutinePage.tsx`, `TasksPage.tsx`, `StudyPage.tsx`, `PlacementPage.tsx`):**
+    - Replaced the multi-column `<KanbanBoard />` views across Tasks (`Focus Desk` with active spotlight card, priority cycling, and grouped action stream), Study (`Study Studio` with course filter + 4-step readiness stepper cards), and Placement (`Prep & Tracker` with interactive readiness track and clickable 4-milestone company application cards).
+    - Added `daily_routine_items` and `daily_routine_logs` (`alembic/versions/0006_daily_routine_tracker.py`) plus `/notifications/routine/items` and `/notifications/routine/today/{id}/toggle` so users can maintain recurring daily blocks, track 7-day adherence dots, and respond at 10:00 PM to whether both their daily routine blocks and today's tasks were followed.

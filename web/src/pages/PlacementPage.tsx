@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowClockwise,
-  ArrowLeft,
-  ArrowRight,
   CheckCircle,
   Code,
   FileText,
@@ -18,7 +16,6 @@ import {
   Button,
   HighlighterMark,
   InputField,
-  KanbanBoard,
   MarginNote,
   PaperCard,
   PenCheckbox,
@@ -47,7 +44,7 @@ import {
   type TopicCategory,
 } from '../lib/phase4Api';
 
-type PlacementTab = 'kanban' | 'roadmap' | 'practice' | 'mentor' | 'interviews';
+type PlacementTab = 'tracker' | 'roadmap' | 'practice' | 'mentor' | 'interviews';
 type PlacementTopicStage = PlacementTopicItem['status'];
 
 const PLACEMENT_CACHE_KEY = 'sensei_placement_cache_v3';
@@ -96,7 +93,7 @@ const MENTOR_LADDER: { key: MentorStage; label: string }[] = [
 export function PlacementPage() {
   const { pushToast } = useToast();
 
-  const [tab, setTab] = useState<PlacementTab>('kanban');
+  const [tab, setTab] = useState<PlacementTab>('tracker');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
@@ -108,12 +105,13 @@ export function PlacementPage() {
   } | null>(null);
   const [topics, setTopics] = useState<PlacementTopicItem[]>([]);
   const [topicCategoryFilter, setTopicCategoryFilter] = useState<'all' | TopicCategory>('all');
+  const [topicStageFilter, setTopicStageFilter] = useState<'all' | PlacementTopicStage>('all');
+  const [companyStageFilter, setCompanyStageFilter] = useState<'all' | CompanyStatus>('all');
   const [showAddTopic, setShowAddTopic] = useState(false);
   const [topicName, setTopicName] = useState('');
   const [topicCat, setTopicCat] = useState<TopicCategory>('dsa');
   const [topicStage, setTopicStage] = useState<PlacementTopicStage>('not_started');
   const [topicTargetDate, setTopicTargetDate] = useState('');
-  const [dragTopicId, setDragTopicId] = useState<number | null>(null);
   const [busyTopicIds, setBusyTopicIds] = useState<number[]>([]);
 
   const [roadmap, setRoadmap] = useState<PlacementRoadmapRead | null>(null);
@@ -156,7 +154,7 @@ export function PlacementPage() {
   const [intAnswer, setIntAnswer] = useState('');
   const [intBusy, setIntBusy] = useState(false);
 
-  // Company kanban + form
+  // Company tracker + form
   const [showAddCompany, setShowAddCompany] = useState(false);
   const [compName, setCompName] = useState('');
   const [compRole, setCompRole] = useState('');
@@ -164,7 +162,6 @@ export function PlacementPage() {
   const [compMinCgpa, setCompMinCgpa] = useState('');
   const [compDeadline, setCompDeadline] = useState('');
   const [compCtc, setCompCtc] = useState('');
-  const [dragCompanyId, setDragCompanyId] = useState<number | null>(null);
 
   // Resume review form
   const [resumeText, setResumeText] = useState('');
@@ -496,9 +493,12 @@ export function PlacementPage() {
   };
 
   const filteredTopics = useMemo(() => {
-    if (topicCategoryFilter === 'all') return topics;
-    return topics.filter((t) => t.category === topicCategoryFilter);
-  }, [topics, topicCategoryFilter]);
+    return topics.filter((t) => {
+      if (topicCategoryFilter !== 'all' && t.category !== topicCategoryFilter) return false;
+      if (topicStageFilter !== 'all' && t.status !== topicStageFilter) return false;
+      return true;
+    });
+  }, [topics, topicCategoryFilter, topicStageFilter]);
 
   const handleReviewResume = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -552,7 +552,7 @@ export function PlacementPage() {
         <div>
           <h1 className="text-3xl sm:text-4xl">Placement</h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-            Kanban boards for prep topics and company pipeline, plus 12-week roadmap, daily drill, coding mentor, and mock interviews.
+            Interactive readiness tracker for prep topics and company milestones, plus 12-week roadmap, daily drills, and mock interviews.
           </p>
         </div>
 
@@ -596,7 +596,7 @@ export function PlacementPage() {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-[var(--color-border-hairline)] pb-3" role="tablist">
         {([
-          { id: 'kanban', label: 'Kanban Board' },
+          { id: 'tracker', label: 'Prep & Tracker' },
           { id: 'roadmap', label: '12-Week Roadmap' },
           { id: 'practice', label: 'Daily Practice' },
           { id: 'mentor', label: 'Coding Mentor' },
@@ -619,22 +619,22 @@ export function PlacementPage() {
         ))}
       </div>
 
-      {/* TAB 1 (DEFAULT): Prep Topics Kanban + Company Pipeline Kanban */}
-      {tab === 'kanban' && (
+      {/* TAB 1 (DEFAULT): Interactive Prep Matrix + Application Timeline */}
+      {tab === 'tracker' && (
         <div className="flex flex-col gap-8">
-          {/* A. Placement Prep Topics Kanban */}
+          {/* A. Placement Prep Topics Interactive Matrix */}
           <section className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-2xl">
-                  <HighlighterMark>Prep Topics Kanban</HighlighterMark>
+                  <HighlighterMark>Prep Topics Mastery</HighlighterMark>
                 </h2>
                 <p className="mt-0.5 text-sm text-[var(--color-ink-muted)]">
-                  Pull topics left to right: To Learn &rarr; Learning &rarr; Practicing &rarr; Confident. Ask{' '}
+                  Tap any stage pill to update readiness, or ask{' '}
                   <Link to="/chat" className="font-semibold text-[var(--color-sky-blue)] underline">
                     iduppu azhagi
                   </Link>{' '}
-                  in Chat to assign topics or add one directly.
+                  in Chat to assign topics.
                 </p>
               </div>
               <Button variant="highlighter" size="sm" onClick={() => setShowAddTopic((p) => !p)}>
@@ -670,7 +670,7 @@ export function PlacementPage() {
                   </div>
                   <div className="sm:col-span-2">
                     <SelectField
-                      label="Column"
+                      label="Stage"
                       value={topicStage}
                       onChange={(e) => setTopicStage(e.target.value as PlacementTopicStage)}
                     >
@@ -698,159 +698,162 @@ export function PlacementPage() {
               </PaperCard>
             )}
 
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter prep topics by category">
-              <button
-                type="button"
-                onClick={() => setTopicCategoryFilter('all')}
-                className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
-                  topicCategoryFilter === 'all'
-                    ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
-                    : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
-                }`}
-              >
-                All ({topics.length})
-              </button>
-              {TOPIC_CATEGORIES.map((c) => {
-                const count = topics.filter((t) => t.category === c.value).length;
-                if (count === 0 && topicCategoryFilter !== c.value) return null;
-                return (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter prep topics by category">
+                <button
+                  type="button"
+                  onClick={() => setTopicCategoryFilter('all')}
+                  className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
+                    topicCategoryFilter === 'all'
+                      ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                      : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                  }`}
+                >
+                  All ({topics.length})
+                </button>
+                {TOPIC_CATEGORIES.map((c) => {
+                  const count = topics.filter((t) => t.category === c.value).length;
+                  if (count === 0 && topicCategoryFilter !== c.value) return null;
+                  return (
+                    <button
+                      key={c.value}
+                      type="button"
+                      onClick={() => setTopicCategoryFilter(c.value)}
+                      className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
+                        topicCategoryFilter === c.value
+                          ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                          : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                      }`}
+                    >
+                      {c.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Filter prep topics by stage">
+                <button
+                  type="button"
+                  onClick={() => setTopicStageFilter('all')}
+                  className={`rounded-[6px] border px-2 py-1 text-xs font-medium ${
+                    topicStageFilter === 'all'
+                      ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper-card)]'
+                      : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)]'
+                  }`}
+                >
+                  All stages
+                </button>
+                {TOPIC_KANBAN_COLUMNS.map((st) => (
                   <button
-                    key={c.value}
+                    key={st.key}
                     type="button"
-                    onClick={() => setTopicCategoryFilter(c.value)}
-                    className={`press-feedback rounded-[6px] border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide ${
-                      topicCategoryFilter === c.value
-                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
-                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                    onClick={() => setTopicStageFilter(st.key)}
+                    className={`rounded-[6px] border px-2 py-1 text-xs font-medium ${
+                      topicStageFilter === st.key
+                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold'
+                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)]'
                     }`}
                   >
-                    {c.label} ({count})
+                    {st.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
-            <KanbanBoard
-              desktopColsClass="lg:grid-cols-4"
-              onDropCard={(colKey, e) => {
-                e.preventDefault();
-                const tid = Number(e.dataTransfer.getData('text/plain')) || dragTopicId;
-                setDragTopicId(null);
-                const found = topics.find((t) => t.id === tid);
-                if (found) handleMoveTopic(found, colKey as PlacementTopicStage);
-              }}
-              columns={TOPIC_KANBAN_COLUMNS.map((col) => {
-                const items = filteredTopics.filter((t) => t.status === col.key);
-                return {
-                  key: col.key,
-                  label: col.label,
-                  subtitle: col.subtitle,
-                  wipLimit: col.wipLimit,
-                  count: items.length,
-                  accent: col.accent,
-                };
-              })}
-              renderColumn={(colKey) => {
-                const colIdx = TOPIC_KANBAN_COLUMNS.findIndex((c) => c.key === colKey);
-                const colTopics = filteredTopics.filter((t) => t.status === colKey);
-                if (colTopics.length === 0) {
-                  return (
-                    <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">
-                      {colKey === 'not_started'
-                        ? 'No queued topics yet. Ask iduppu azhagi in Chat or add one above.'
-                        : 'Drag a topic card here or use the stage arrows.'}
-                    </p>
-                  );
-                }
-                return colTopics.map((tp) => {
+            {filteredTopics.length === 0 ? (
+              <PaperCard padding="lg" className="text-center">
+                <p className="font-heading text-lg font-bold">No prep topics in this view.</p>
+                <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
+                  Ask iduppu azhagi in Chat or click Add prep topic above to start tracking a subject.
+                </p>
+              </PaperCard>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {filteredTopics.map((tp) => {
                   const busy = busyTopicIds.includes(tp.id);
-                  const prevCol = colIdx > 0 ? TOPIC_KANBAN_COLUMNS[colIdx - 1] : null;
-                  const nextCol = colIdx < TOPIC_KANBAN_COLUMNS.length - 1 ? TOPIC_KANBAN_COLUMNS[colIdx + 1] : null;
                   return (
-                    <div
-                      key={tp.id}
-                      draggable={!busy}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('text/plain', String(tp.id));
-                        setDragTopicId(tp.id);
-                      }}
-                      className="rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-3 text-xs"
-                    >
+                    <PaperCard key={tp.id} padding="md">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
                             {tp.category.replace('_', ' ')}
                           </span>
-                          <p className="font-heading text-sm font-bold leading-snug text-[var(--color-ink)]">
+                          <h3 className="mt-0.5 text-lg leading-snug text-[var(--color-ink)]">
                             {tp.name}
-                          </p>
+                          </h3>
                         </div>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${tp.name}`}
-                          disabled={busy}
-                          onClick={() => handleDeleteTopic(tp)}
-                          className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)] disabled:opacity-40"
-                        >
-                          <Trash size={13} weight="regular" />
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <StampBadge variant={tp.status === 'confident' ? 'done' : 'neutral'} className="tabular-nums">
+                            {tp.proficiency}%
+                          </StampBadge>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${tp.name}`}
+                            disabled={busy}
+                            onClick={() => handleDeleteTopic(tp)}
+                            className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)] disabled:opacity-40"
+                          >
+                            <Trash size={14} weight="regular" />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="mt-2">
-                        <div className="mb-1 flex justify-between text-[11px] text-[var(--color-ink-muted)]">
-                          <span>Proficiency</span>
-                          <span className="tabular-nums font-semibold text-[var(--color-ink)]">{tp.proficiency}%</span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded border border-[var(--color-ink)] bg-[var(--color-paper)]">
-                          <div
-                            className="h-full bg-[var(--color-highlighter)] transition-all duration-200"
-                            style={{ width: `${Math.min(100, Math.max(0, tp.proficiency))}%` }}
-                          />
-                        </div>
+                      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-[4px] border border-[var(--color-ink)] bg-[var(--color-paper)]">
+                        <div
+                          className={`h-full transition-all duration-200 ${
+                            tp.status === 'confident' ? 'bg-[var(--color-margin-green)]' : 'bg-[var(--color-highlighter)]'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, tp.proficiency))}%` }}
+                        />
                       </div>
 
                       {tp.target_date && (
-                        <p className="mt-1.5 tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                        <p className="mt-1.5 tabular-nums text-xs text-[var(--color-ink-muted)]">
                           Target: {tp.target_date}
                         </p>
                       )}
 
-                      <div className="mt-2.5 flex items-center justify-between gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy || !prevCol}
-                          onClick={() => prevCol && handleMoveTopic(tp, prevCol.key)}
-                          aria-label={prevCol ? `Move ${tp.name} back to ${prevCol.label}` : 'At first column'}
-                          className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-medium text-[var(--color-ink)] disabled:opacity-35"
-                        >
-                          <ArrowLeft size={12} weight="regular" />
-                          <span>{prevCol ? prevCol.label : 'Start'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy || !nextCol}
-                          onClick={() => nextCol && handleMoveTopic(tp, nextCol.key)}
-                          aria-label={nextCol ? `Advance ${tp.name} to ${nextCol.label}` : 'At final column'}
-                          className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-ink)] bg-[var(--color-highlighter)] px-2 py-1 text-[11px] font-semibold text-[var(--color-highlighter-ink)] disabled:opacity-35"
-                        >
-                          <span>{nextCol ? nextCol.label : 'Done'}</span>
-                          <ArrowRight size={12} weight="regular" />
-                        </button>
+                      {/* Interactive 4-Step Mastery Track */}
+                      <div
+                        className="mt-3 grid grid-cols-4 gap-1 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-1 text-[11px]"
+                        role="group"
+                        aria-label={`Mastery stage for ${tp.name}`}
+                      >
+                        {TOPIC_KANBAN_COLUMNS.map((st) => {
+                          const active = tp.status === st.key;
+                          return (
+                            <button
+                              key={st.key}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleMoveTopic(tp, st.key)}
+                              className={`press-feedback rounded-[4px] px-1.5 py-1 font-semibold transition-colors ${
+                                active
+                                  ? st.key === 'confident'
+                                    ? 'bg-[var(--color-margin-green)] text-white'
+                                    : 'border border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                                  : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-paper-muted)] hover:text-[var(--color-ink)]'
+                              }`}
+                            >
+                              {st.label}
+                            </button>
+                          );
+                        })}
                       </div>
-                    </div>
+                    </PaperCard>
                   );
-                });
-              }}
-            />
+                })}
+              </div>
+            )}
           </section>
 
-          {/* B. Company Pipeline Kanban */}
+          {/* B. Interactive Company Journey Tracker */}
           <section className="flex flex-col gap-4 border-t border-[var(--color-border-hairline)] pt-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-2xl">Company Pipeline Kanban</h2>
+                <h2 className="text-2xl">Company Application Tracker</h2>
                 <p className="text-sm text-[var(--color-ink-muted)]">
-                  Track applications from Applied &rarr; Test &rarr; Interview &rarr; Offer. Cutoff &amp; deadline warnings appear in pen red.
+                  Click any milestone step (Applied &rarr; Test &rarr; Interview &rarr; Offer) to advance. Cutoff &amp; deadline warnings appear in pen red.
                 </p>
               </div>
               <Button variant="highlighter" size="sm" onClick={() => setShowAddCompany((p) => !p)}>
@@ -893,97 +896,180 @@ export function PlacementPage() {
               </PaperCard>
             )}
 
-            <KanbanBoard
-              desktopColsClass="lg:grid-cols-3 xl:grid-cols-5"
-              onDropCard={(colKey, e) => {
-                e.preventDefault();
-                const cid = Number(e.dataTransfer.getData('text/plain')) || dragCompanyId;
-                setDragCompanyId(null);
-                if (cid) handleMoveCompany(cid, colKey as CompanyStatus);
-              }}
-              columns={KANBAN_COLUMNS.map((col) => {
-                const count = companies.filter((c) => c.status === col.key || (col.key === 'applied' && c.status === 'target')).length;
-                return {
-                  key: col.key,
-                  label: col.label,
-                  count,
-                  accent: col.accent,
-                };
-              })}
-              renderColumn={(colKey) => {
-                const colCompanies = companies.filter(
-                  (c) => c.status === colKey || (colKey === 'applied' && c.status === 'target'),
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter companies by stage">
+              <button
+                type="button"
+                onClick={() => setCompanyStageFilter('all')}
+                className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold ${
+                  companyStageFilter === 'all'
+                    ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper-card)]'
+                    : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink)]'
+                }`}
+              >
+                All ({companies.length})
+              </button>
+              {KANBAN_COLUMNS.map((col) => {
+                const count = companies.filter(
+                  (c) => c.status === col.key || (col.key === 'applied' && c.status === 'target'),
+                ).length;
+                return (
+                  <button
+                    key={col.key}
+                    type="button"
+                    onClick={() => setCompanyStageFilter(col.key)}
+                    className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold ${
+                      companyStageFilter === col.key
+                        ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                        : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                    }`}
+                  >
+                    {col.label} ({count})
+                  </button>
                 );
-                if (colCompanies.length === 0) {
-                  return <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">No companies here</p>;
-                }
-                return colCompanies.map((comp) => {
-                  const hasRedAlert = Boolean(comp.cutoff_warning || comp.deadline_reminder);
-                  return (
-                    <div
-                      key={comp.id}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('text/plain', String(comp.id));
-                        setDragCompanyId(comp.id);
-                      }}
-                      className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3 text-xs ${
-                        hasRedAlert ? 'border-[var(--color-pen-red)]' : 'border-[var(--color-ink)]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-heading text-sm font-bold text-[var(--color-ink)]">
-                            {comp.company_name}
-                          </p>
-                          <p className="text-[var(--color-ink-muted)]">{comp.role}</p>
+              })}
+            </div>
+
+            {(() => {
+              const filteredCompanies =
+                companyStageFilter === 'all'
+                  ? companies
+                  : companies.filter(
+                      (c) =>
+                        c.status === companyStageFilter ||
+                        (companyStageFilter === 'applied' && c.status === 'target'),
+                    );
+              const pipelineSteps: { key: CompanyStatus; label: string }[] = [
+                { key: 'applied', label: 'Applied' },
+                { key: 'oa', label: 'Test (OA)' },
+                { key: 'interview', label: 'Interview' },
+                { key: 'offer', label: 'Offer' },
+              ];
+
+              if (filteredCompanies.length === 0) {
+                return (
+                  <PaperCard padding="lg" className="text-center">
+                    <p className="font-heading text-lg font-bold">No companies tracked here.</p>
+                    <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
+                      Add a target company above to track CGPA cutoffs, deadlines, and interview rounds.
+                    </p>
+                  </PaperCard>
+                );
+              }
+
+              return (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {filteredCompanies.map((comp) => {
+                    const hasRedAlert = Boolean(comp.cutoff_warning || comp.deadline_reminder);
+                    const normalizedStage: CompanyStatus =
+                      comp.status === 'target' ? 'applied' : comp.status;
+                    const activeIdx = pipelineSteps.findIndex((s) => s.key === normalizedStage);
+
+                    return (
+                      <PaperCard
+                        key={comp.id}
+                        padding="md"
+                        className={hasRedAlert ? 'border-[var(--color-pen-red)]' : ''}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-lg font-bold text-[var(--color-ink)]">
+                              {comp.company_name}
+                            </h3>
+                            <p className="text-sm text-[var(--color-ink-muted)]">{comp.role}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <StampBadge
+                              variant={
+                                comp.status === 'offer'
+                                  ? 'done'
+                                  : comp.status === 'rejected' || hasRedAlert
+                                    ? 'due'
+                                    : 'neutral'
+                              }
+                            >
+                              {comp.status === 'oa' ? 'TEST' : comp.status.toUpperCase()}
+                            </StampBadge>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${comp.company_name}`}
+                              onClick={() => handleDeleteCompany(comp.id)}
+                              className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
+                            >
+                              <Trash size={14} weight="regular" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${comp.company_name}`}
-                          onClick={() => handleDeleteCompany(comp.id)}
-                          className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
-                        >
-                          <Trash size={13} weight="regular" />
-                        </button>
-                      </div>
 
-                      <div className="mt-2 flex flex-wrap gap-1.5 tabular-nums text-[var(--color-ink-muted)]">
-                        {comp.min_cgpa !== null && <span>Min {comp.min_cgpa.toFixed(1)} CGPA</span>}
-                        {comp.ctc_lpa !== null && <span>· {comp.ctc_lpa} LPA</span>}
-                      </div>
+                        <div className="mt-2 flex flex-wrap gap-2 tabular-nums text-xs text-[var(--color-ink-muted)]">
+                          {comp.min_cgpa !== null && <span>Min {comp.min_cgpa.toFixed(1)} CGPA</span>}
+                          {comp.ctc_lpa !== null && <span>· {comp.ctc_lpa} LPA</span>}
+                          {comp.deadline_date && <span>· Deadline {comp.deadline_date}</span>}
+                        </div>
 
-                      {comp.cutoff_warning && (
-                        <p className="mt-2 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
-                          {comp.cutoff_warning}
-                        </p>
-                      )}
-                      {comp.deadline_reminder && (
-                        <p className="mt-1.5 rounded bg-[var(--color-pen-red-tint)] p-1.5 font-medium text-[var(--color-pen-red-text)]">
-                          {comp.deadline_reminder}
-                        </p>
-                      )}
+                        {comp.cutoff_warning && (
+                          <p className="mt-2 rounded bg-[var(--color-pen-red-tint)] p-2 text-xs font-medium text-[var(--color-pen-red-text)]">
+                            {comp.cutoff_warning}
+                          </p>
+                        )}
+                        {comp.deadline_reminder && (
+                          <p className="mt-1.5 rounded bg-[var(--color-pen-red-tint)] p-2 text-xs font-medium text-[var(--color-pen-red-text)]">
+                            {comp.deadline_reminder}
+                          </p>
+                        )}
 
-                      <div className="mt-2.5">
-                        <select
-                          aria-label={`Stage for ${comp.company_name}`}
-                          value={comp.status}
-                          onChange={(e) => handleMoveCompany(comp.id, e.target.value as CompanyStatus)}
-                          className="w-full rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-1 text-xs"
-                        >
-                          <option value="target">Target</option>
-                          <option value="applied">Applied</option>
-                          <option value="oa">Test</option>
-                          <option value="interview">Interview</option>
-                          <option value="offer">Offer</option>
-                          <option value="rejected">Rejected</option>
-                        </select>
-                      </div>
-                    </div>
-                  );
-                });
-              }}
-            />
+                        {/* Interactive 4-Step Application Progress Bar */}
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          <div
+                            className="grid flex-1 grid-cols-4 gap-1 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-1 text-[11px]"
+                            role="group"
+                            aria-label={`Application milestone for ${comp.company_name}`}
+                          >
+                            {pipelineSteps.map((step, sIdx) => {
+                              const isCurrent = normalizedStage === step.key;
+                              const isPassed = activeIdx >= sIdx && comp.status !== 'rejected';
+                              return (
+                                <button
+                                  key={step.key}
+                                  type="button"
+                                  onClick={() => handleMoveCompany(comp.id, step.key)}
+                                  className={`press-feedback rounded-[4px] px-1.5 py-1 font-semibold transition-colors ${
+                                    isCurrent
+                                      ? step.key === 'offer'
+                                        ? 'bg-[var(--color-margin-green)] text-white'
+                                        : 'border border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                                      : isPassed
+                                        ? 'bg-[var(--color-paper-muted)] text-[var(--color-ink)]'
+                                        : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-paper-muted)]'
+                                  }`}
+                                >
+                                  {step.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleMoveCompany(
+                                comp.id,
+                                comp.status === 'rejected' ? 'applied' : 'rejected',
+                              )
+                            }
+                            className={`rounded-[6px] border px-2 py-1 text-[11px] font-semibold ${
+                              comp.status === 'rejected'
+                                ? 'border-[var(--color-pen-red)] bg-[var(--color-pen-red-tint)] text-[var(--color-pen-red-text)]'
+                                : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)] text-[var(--color-ink-muted)] hover:border-[var(--color-pen-red)] hover:text-[var(--color-pen-red-text)]'
+                            }`}
+                          >
+                            {comp.status === 'rejected' ? 'Reopen' : 'Rejected'}
+                          </button>
+                        </div>
+                      </PaperCard>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </section>
         </div>
       )}

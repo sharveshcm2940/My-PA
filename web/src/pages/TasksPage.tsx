@@ -3,9 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import {
   ArrowClockwise,
   CalendarBlank,
-  Columns,
+  CheckCircle,
+  CrosshairSimple,
   ListBullets,
   MoonStars,
+  Pause,
+  Play,
   Plus,
   Repeat,
   Trash,
@@ -14,8 +17,8 @@ import {
 } from '@phosphor-icons/react';
 import {
   Button,
+  HighlighterMark,
   InputField,
-  KanbanBoard,
   PaperCard,
   PenCheckbox,
   PencilDoodle,
@@ -45,7 +48,7 @@ import {
   type TaskStatus,
 } from '../lib/sensei';
 
-type ViewMode = 'list' | 'board' | 'week';
+type ViewMode = 'focus' | 'list' | 'week';
 type StatusTab = 'active' | 'completed' | 'all';
 
 const TASKS_CACHE_KEY = 'sensei_tasks_cache_v1';
@@ -264,8 +267,9 @@ export function TasksPage() {
   const [error, setError] = useState('');
   const [offlineCached, setOfflineCached] = useState(false);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('board');
+  const [viewMode, setViewMode] = useState<ViewMode>('focus');
   const [statusTab, setStatusTab] = useState<StatusTab>('active');
+  const [showCleared, setShowCleared] = useState(false);
   const [courseFilter, setCourseFilter] = useState('all');
   const [busyIds, setBusyIds] = useState<number[]>([]);
   const [dragTaskId, setDragTaskId] = useState<number | null>(null);
@@ -402,13 +406,28 @@ export function TasksPage() {
   }, [tasks, courseFilter]);
 
   const visibleTasks = useMemo(() => {
-    if (viewMode === 'board') return courseScopedTasks;
+    if (viewMode === 'focus') return courseScopedTasks;
     return courseScopedTasks.filter((t) => {
       if (statusTab === 'active' && t.status === 'completed') return false;
       if (statusTab === 'completed' && t.status !== 'completed') return false;
       return true;
     });
   }, [courseScopedTasks, statusTab, viewMode]);
+
+  const handleCyclePriority = async (task: TaskItem) => {
+    const order: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
+    const next = order[(order.indexOf(task.priority) + 1) % order.length];
+    setBusyIds((prev) => [...prev, task.id]);
+    try {
+      const updated = await updateTask(task.id, { priority: next }, task.updated_at);
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      notifyTasksChanged();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't change priority.", 'error');
+    } finally {
+      setBusyIds((prev) => prev.filter((id) => id !== task.id));
+    }
+  };
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -511,20 +530,6 @@ export function TasksPage() {
     }
   };
 
-  const handleDropOnStatus = (targetStatus: TaskStatus, e: React.DragEvent) => {
-    e.preventDefault();
-    const id = Number(e.dataTransfer.getData('text/plain')) || dragTaskId;
-    setDragTaskId(null);
-    const found = tasks.find((t) => t.id === id);
-    if (found && found.status !== targetStatus) {
-      if (targetStatus === 'completed') {
-        handleToggleComplete(found, true);
-      } else {
-        handleUpdateStatus(found, targetStatus);
-      }
-    }
-  };
-
   const handleDropOnDate = (targetDate: string | null, e: React.DragEvent) => {
     e.preventDefault();
     const id = Number(e.dataTransfer.getData('text/plain')) || dragTaskId;
@@ -551,7 +556,7 @@ export function TasksPage() {
         <div>
           <h1 className="text-3xl sm:text-4xl">Tasks</h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-            Every task carries a time estimate. Drag across columns or days to reschedule; swipe rows on mobile.
+            Pull one task into Focus, cycle priority in one tap, or swipe cards on mobile.
           </p>
         </div>
 
@@ -706,7 +711,7 @@ export function TasksPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {viewMode !== 'board' && (
+          {viewMode !== 'focus' && (
             <div className="flex rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] p-0.5 text-xs">
               {(['active', 'completed', 'all'] as const).map((tab) => (
                 <button
@@ -730,13 +735,13 @@ export function TasksPage() {
           >
             <button
               type="button"
-              onClick={() => setViewMode('board')}
+              onClick={() => setViewMode('focus')}
               className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 font-medium ${
-                viewMode === 'board' ? 'bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold' : ''
+                viewMode === 'focus' ? 'bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] font-semibold' : ''
               }`}
             >
-              <Columns size={14} weight="regular" />
-              <span>Kanban</span>
+              <CrosshairSimple size={14} weight="regular" />
+              <span>Focus Desk</span>
             </button>
             <button
               type="button"
@@ -746,7 +751,7 @@ export function TasksPage() {
               }`}
             >
               <ListBullets size={14} weight="regular" />
-              <span>List</span>
+              <span>Checklist</span>
             </button>
             <button
               type="button"
@@ -762,78 +767,240 @@ export function TasksPage() {
         </div>
       </div>
 
-      {/* Board (Kanban) renders columns even when empty; List & Week show doodle empty state */}
-      {viewMode === 'board' ? (
+      {/* Focus Desk View (Interactive replacement for Kanban) */}
+      {viewMode === 'focus' ? (
         (() => {
-          const todoItems = visibleTasks.filter((t) => t.status === 'pending' || t.status === 'missed');
-          const doingItems = visibleTasks.filter((t) => t.status === 'in_progress');
-          const doneItems = visibleTasks.filter((t) => t.status === 'completed');
-          const sumMins = (arr: TaskItem[]) => arr.reduce((acc, t) => acc + t.estimated_minutes, 0);
-          const colMap: Record<string, TaskItem[]> = {
-            pending: todoItems,
-            in_progress: doingItems,
-            completed: doneItems,
+          const focusing = visibleTasks.filter((t) => t.status === 'in_progress');
+          const needsAttention = visibleTasks.filter(
+            (t) =>
+              (t.status === 'pending' || t.status === 'missed') &&
+              (Boolean(t.carried_over) || Boolean(t.due_date && t.due_date < todayIso)),
+          );
+          const attentionIds = new Set(needsAttention.map((t) => t.id));
+          const queued = visibleTasks.filter(
+            (t) => (t.status === 'pending' || t.status === 'missed') && !attentionIds.has(t.id),
+          );
+          const completed = visibleTasks.filter((t) => t.status === 'completed');
+          const activeTotal = focusing.length + needsAttention.length + queued.length;
+          const activeMins = [...focusing, ...needsAttention, ...queued].reduce(
+            (acc, t) => acc + t.estimated_minutes,
+            0,
+          );
+
+          const renderInteractiveSlip = (task: TaskItem, highlightOverdue = false) => {
+            const busy = busyIds.includes(task.id);
+            const isFocusing = task.status === 'in_progress';
+            const isDone = task.status === 'completed';
+            return (
+              <div
+                key={task.id}
+                className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3.5 transition-all ${
+                  isFocusing
+                    ? 'border-[var(--color-ink)] ring-2 ring-[var(--color-highlighter)]'
+                    : highlightOverdue
+                      ? 'border-[var(--color-pen-red)]'
+                      : 'border-[var(--color-ink)]'
+                } ${isDone ? 'opacity-75' : ''}`}
+              >
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  <div className="min-w-0 flex-1">
+                    <PenCheckbox
+                      checked={isDone}
+                      disabled={busy}
+                      onChange={(checked) => handleToggleComplete(task, checked)}
+                      label={task.title}
+                      meta={
+                        [
+                          `${task.estimated_minutes}m`,
+                          task.due_date ? `due ${formatShortNotebookDate(task.due_date)}` : 'no due date',
+                          task.marks_weightage ? `${task.marks_weightage}% wt` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      }
+                    />
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-8">
+                      <StampBadge variant={highlightOverdue ? 'due' : isDone ? 'done' : 'neutral'}>
+                        {task.course_category}
+                      </StampBadge>
+                      <button
+                        type="button"
+                        disabled={busy || isDone}
+                        onClick={() => handleCyclePriority(task)}
+                        title="Click to cycle priority"
+                        className="press-feedback rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[var(--color-ink)] hover:bg-[var(--color-highlighter)] disabled:opacity-50"
+                      >
+                        {task.priority}
+                      </button>
+                      {task.carried_over && !isDone && <StampBadge variant="due">CARRIED OVER</StampBadge>}
+                      {task.slip_count >= 1 && (
+                        <StampBadge variant="due" className="tabular-nums">
+                          SLIPPED {task.slip_count}X
+                        </StampBadge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
+                    {!isDone && (
+                      isFocusing ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleUpdateStatus(task, 'pending')}
+                        >
+                          <Pause size={14} weight="regular" />
+                          <span>Pause</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="highlighter"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleUpdateStatus(task, 'in_progress')}
+                        >
+                          <Play size={14} weight="regular" />
+                          <span>Focus</span>
+                        </Button>
+                      )
+                    )}
+                    {!isDone && task.due_date !== todayIso && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleReschedule(task, todayIso)}
+                      >
+                        Today
+                      </Button>
+                    )}
+                    {!isDone && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handleReschedule(task, addDaysIso(todayIso, 1))}
+                      >
+                        Tmrw
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Delete ${task.title}`}
+                      disabled={busy}
+                      onClick={() => handleDelete(task)}
+                      className="press-feedback rounded p-1.5 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)] disabled:opacity-40"
+                    >
+                      <Trash size={15} weight="regular" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
           };
 
+          if (visibleTasks.length === 0) {
+            return (
+              <PaperCard padding="lg" className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+                <PencilDoodle className="h-24 w-24 shrink-0" />
+                <div className="flex-1">
+                  <h2 className="text-2xl">Nothing planned.</h2>
+                  <p className="mt-1 text-[var(--color-ink-muted)]">
+                    Drop tasks into Today&apos;s Quick dump or click Add task to populate your Focus Desk.
+                  </p>
+                </div>
+                <Button variant="highlighter" onClick={() => setShowAddForm(true)}>
+                  <Plus size={16} weight="regular" />
+                  <span>Add task</span>
+                </Button>
+              </PaperCard>
+            );
+          }
+
           return (
-            <KanbanBoard
-              desktopColsClass="lg:grid-cols-3"
-              onDropCard={(colKey, e) => handleDropOnStatus(colKey as TaskStatus, e)}
-              columns={[
-                {
-                  key: 'pending',
-                  label: 'To Do',
-                  subtitle: 'Queued & upcoming',
-                  count: todoItems.length,
-                  metaText: `${sumMins(todoItems)}m`,
-                },
-                {
-                  key: 'in_progress',
-                  label: 'Doing',
-                  subtitle: 'Focus now (WIP max 2)',
-                  wipLimit: 2,
-                  count: doingItems.length,
-                  metaText: `${sumMins(doingItems)}m`,
-                  accent: 'highlighter',
-                },
-                {
-                  key: 'completed',
-                  label: 'Done',
-                  subtitle: 'Finished',
-                  count: doneItems.length,
-                  metaText: `${sumMins(doneItems)}m`,
-                  accent: 'green',
-                },
-              ]}
-              renderColumn={(colKey) => {
-                const items = colMap[colKey] ?? [];
-                if (items.length === 0) {
-                  return (
-                    <p className="py-6 text-center text-sm text-[var(--color-ink-muted)]">
-                      {colKey === 'pending'
-                        ? "Nothing queued. Ask iduppu azhagi in Chat or add what's worrying you first."
-                        : colKey === 'in_progress'
-                          ? 'Pull 1–2 tasks here when starting work.'
-                          : 'Finished tasks move here.'}
-                    </p>
-                  );
-                }
-                return items.map((task) => (
-                  <TaskSlipCard
-                    key={task.id}
-                    task={task}
-                    compact
-                    showKanbanStageActions
-                    busy={busyIds.includes(task.id)}
-                    onToggleComplete={handleToggleComplete}
-                    onUpdateStatus={handleUpdateStatus}
-                    onReschedule={handleReschedule}
-                    onDelete={handleDelete}
-                    onDragStart={setDragTaskId}
-                  />
-                ));
-              }}
-            />
+            <div className="flex flex-col gap-6">
+              {/* Interactive Summary & Spotlight Strip */}
+              <PaperCard
+                padding="md"
+                className={focusing.length > 0 ? 'bg-[var(--color-paper-card)]' : 'bg-[var(--color-paper-muted)]/60'}
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-xl">
+                      <HighlighterMark>Now Focusing</HighlighterMark>
+                    </h2>
+                    <StampBadge variant="neutral" className="tabular-nums">
+                      {activeTotal} OPEN · {activeMins}M
+                    </StampBadge>
+                  </div>
+                  <span className="text-xs text-[var(--color-ink-muted)]">
+                    Tap any priority chip to cycle urgency
+                  </span>
+                </div>
+
+                {focusing.length === 0 ? (
+                  <p className="text-sm text-[var(--color-ink-muted)]">
+                    No active timer spotlight right now. Tap <strong>Focus</strong> on a task below to pin what you&apos;re working on.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {focusing.map((t) => renderInteractiveSlip(t, false))}
+                  </div>
+                )}
+              </PaperCard>
+
+              {/* Overdue & Carried Over */}
+              {needsAttention.length > 0 && (
+                <section className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-bold text-[var(--color-pen-red-text)]">
+                      Carried over &amp; overdue ({needsAttention.length})
+                    </h3>
+                  </div>
+                  <div className="flex flex-col gap-2.5">
+                    {needsAttention.map((t) => renderInteractiveSlip(t, true))}
+                  </div>
+                </section>
+              )}
+
+              {/* Active Queue */}
+              <section className="flex flex-col gap-2.5">
+                <h3 className="text-base font-bold text-[var(--color-ink)]">
+                  Up next ({queued.length})
+                </h3>
+                {queued.length === 0 ? (
+                  <p className="text-sm text-[var(--color-ink-muted)]">
+                    Nothing else waiting in the queue.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {queued.map((t) => renderInteractiveSlip(t, false))}
+                  </div>
+                )}
+              </section>
+
+              {/* Cleared Done Toggle */}
+              {completed.length > 0 && (
+                <section className="border-t border-[var(--color-border-hairline)] pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowCleared((p) => !p)}
+                    className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--color-margin-green-text)] hover:underline"
+                  >
+                    <CheckCircle size={16} weight="regular" />
+                    <span>
+                      {showCleared ? 'Hide' : 'Show'} completed tasks ({completed.length})
+                    </span>
+                  </button>
+                  {showCleared && (
+                    <div className="mt-3 flex flex-col gap-2">
+                      {completed.map((t) => renderInteractiveSlip(t, false))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           );
         })()
       ) : visibleTasks.length === 0 ? (

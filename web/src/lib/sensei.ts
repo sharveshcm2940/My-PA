@@ -79,6 +79,49 @@ export interface EveningRoutineTaskRef {
   carried_over: boolean;
 }
 
+export type RoutineItemStatus = 'pending' | 'followed' | 'skipped';
+
+export interface RoutineHabitRef {
+  id: number;
+  title: string;
+  time_slot: string;
+  duration_minutes: number;
+  category: string;
+  status: RoutineItemStatus;
+}
+
+export interface RoutineDayDot {
+  date: string;
+  label: string;
+  status: RoutineItemStatus;
+}
+
+export interface DailyRoutineItemRead {
+  id: number;
+  title: string;
+  time_slot: string;
+  duration_minutes: number;
+  category: string;
+  is_active: boolean;
+  sort_order: number;
+  today_status: RoutineItemStatus;
+  today_reason: string;
+  weekly_followed: number;
+  last_7_days: RoutineDayDot[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TodayRoutineSummaryRead {
+  date: string;
+  total_count: number;
+  followed_count: number;
+  skipped_count: number;
+  pending_count: number;
+  adherence_percent: number;
+  items: DailyRoutineItemRead[];
+}
+
 export interface InAppRoutineCard {
   notification_id: number;
   kind: 'morning_plan' | 'evening_checkin' | 'all_done';
@@ -86,6 +129,7 @@ export interface InAppRoutineCard {
   body: string;
   actions: { action: string; title: string }[];
   items: EveningRoutineTaskRef[];
+  routine_items: RoutineHabitRef[];
   is_empty: boolean;
   all_done: boolean;
   total_today_count: number;
@@ -128,6 +172,7 @@ export type EveningRoutineMode = 'all_done' | 'some_done' | 'not_yet';
 export interface EveningRoutineActionResponse {
   mode: EveningRoutineMode;
   completed_count: number;
+  followed_routine_count?: number;
   carried_over_count: number;
   carried_over_titles: string[];
   message: string;
@@ -505,6 +550,7 @@ export function dismissInAppNotification(notificationId: number) {
 export function submitEveningRoutineAction(payload: {
   mode: EveningRoutineMode;
   completed_task_ids?: number[];
+  followed_routine_ids?: number[];
   reason?: string;
   custom_note?: string;
   routine_date?: string;
@@ -522,6 +568,66 @@ export function getRoutineSettings() {
 export function updateRoutineSettings(payload: Partial<RoutineSettingsRead>) {
   return apiFetch<RoutineSettingsRead>('/notifications/routine', {
     method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listRoutineItems(includeInactive = true) {
+  return apiFetch<TodayRoutineSummaryRead>(`/notifications/routine/items?include_inactive=${includeInactive}`);
+}
+
+export function getTodayRoutine() {
+  return apiFetch<TodayRoutineSummaryRead>('/notifications/routine/today');
+}
+
+export function createRoutineItem(payload: {
+  title: string;
+  time_slot: string;
+  duration_minutes: number;
+  category: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<DailyRoutineItemRead>('/notifications/routine/items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loadStarterRoutine() {
+  return apiFetch<TodayRoutineSummaryRead>('/notifications/routine/items/starter', {
+    method: 'POST',
+  });
+}
+
+export function updateRoutineItem(
+  itemId: number,
+  payload: Partial<{
+    title: string;
+    time_slot: string;
+    duration_minutes: number;
+    category: string;
+    is_active: boolean;
+    sort_order: number;
+  }>,
+) {
+  return apiFetch<DailyRoutineItemRead>(`/notifications/routine/items/${itemId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRoutineItem(itemId: number) {
+  return apiFetch<null>(`/notifications/routine/items/${itemId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function toggleTodayRoutine(
+  itemId: number,
+  payload: { status: RoutineItemStatus; reason?: string; log_date?: string },
+) {
+  return apiFetch<TodayRoutineSummaryRead>(`/notifications/routine/today/${itemId}/toggle`, {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
 }

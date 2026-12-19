@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowClockwise,
-  ArrowLeft,
-  ArrowRight,
   BookOpen,
   CheckCircle,
   Pause,
@@ -18,7 +16,6 @@ import {
   Button,
   HighlighterMark,
   InputField,
-  KanbanBoard,
   MarginNote,
   PaperCard,
   SelectField,
@@ -88,6 +85,7 @@ export function StudyPage() {
 
   // Selected course filter ('all' shows unified Kanban across all courses)
   const [selectedCourseId, setSelectedCourseId] = useState<number | 'all'>('all');
+  const [stageFilter, setStageFilter] = useState<'all' | StudyStage>('all');
   const [selectedTopic, setSelectedTopic] = useState<CourseTopicItem | null>(null);
   const [newTopicName, setNewTopicName] = useState('');
   const [newTopicCourseId, setNewTopicCourseId] = useState<number | ''>('');
@@ -95,7 +93,6 @@ export function StudyPage() {
   const [newTopicStage, setNewTopicStage] = useState<StudyStage>('to_study');
   const [showAddTopic, setShowAddTopic] = useState(false);
   const [addingTopic, setAddingTopic] = useState(false);
-  const [dragTopicId, setDragTopicId] = useState<number | null>(null);
   const [busyTopicIds, setBusyTopicIds] = useState<number[]>([]);
   const teachSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -414,9 +411,9 @@ export function StudyPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-3xl sm:text-4xl">Study Kanban</h1>
+          <h1 className="text-3xl sm:text-4xl">Study Studio</h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-            Pull syllabus units through To Study &rarr; Studying &rarr; Revision &rarr; Mastered. Keep WIP small, teach &amp; quiz to advance.
+            Track syllabus units across interactive mastery steps, quiz yourself from first principles, and run focused study sessions.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -567,149 +564,169 @@ export function StudyPage() {
             )}
           </div>
 
-          {/* Study Kanban Board: To Study -> Studying (WIP 3) -> Revision -> Mastered */}
+          {/* Interactive Unit Readiness Track (Replaces Study Kanban) */}
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter units by mastery stage">
+            <button
+              type="button"
+              onClick={() => setStageFilter('all')}
+              className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold ${
+                stageFilter === 'all'
+                  ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper-card)]'
+                  : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink)]'
+              }`}
+            >
+              All stages ({visibleTopics.length})
+            </button>
+            {STUDY_KANBAN_COLUMNS.map((st) => {
+              const count = visibleTopics.filter((t) => getStudyStage(t.mastery_level) === st.key).length;
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  onClick={() => setStageFilter(st.key)}
+                  className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold ${
+                    stageFilter === st.key
+                      ? 'border-[var(--color-ink)] bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)]'
+                      : 'border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] text-[var(--color-ink-muted)] hover:border-[var(--color-ink)]'
+                  }`}
+                >
+                  {st.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+
           {(() => {
-            const sumMins = (arr: CourseTopicItem[]) => arr.reduce((acc, t) => acc + t.estimated_minutes, 0);
+            const displayed =
+              stageFilter === 'all'
+                ? visibleTopics
+                : visibleTopics.filter((t) => getStudyStage(t.mastery_level) === stageFilter);
+
+            if (displayed.length === 0) {
+              return (
+                <PaperCard padding="lg" className="text-center">
+                  <p className="font-heading text-lg font-bold">No units in this view yet.</p>
+                  <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
+                    Switch stage filter or click Add unit above to add a syllabus topic.
+                  </p>
+                </PaperCard>
+              );
+            }
+
             return (
-              <KanbanBoard
-                desktopColsClass="lg:grid-cols-4"
-                onDropCard={(colKey, e) => {
-                  e.preventDefault();
-                  const tid = Number(e.dataTransfer.getData('text/plain')) || dragTopicId;
-                  setDragTopicId(null);
-                  const found = visibleTopics.find((t) => t.id === tid);
-                  if (found) handleMoveTopicStage(found, colKey as StudyStage);
-                }}
-                columns={STUDY_KANBAN_COLUMNS.map((col) => {
-                  const items = visibleTopics.filter((t) => getStudyStage(t.mastery_level) === col.key);
-                  return {
-                    key: col.key,
-                    label: col.label,
-                    subtitle: col.subtitle,
-                    wipLimit: col.wipLimit,
-                    count: items.length,
-                    metaText: `${sumMins(items)}m`,
-                    accent: col.accent,
-                  };
-                })}
-                renderColumn={(colKey) => {
-                  const colIdx = STUDY_KANBAN_COLUMNS.findIndex((c) => c.key === colKey);
-                  const items = visibleTopics.filter((t) => getStudyStage(t.mastery_level) === colKey);
+              <div className="grid gap-4 md:grid-cols-2">
+                {displayed.map((topic) => {
+                  const course = courseById.get(topic.course_id);
+                  const currentStage = getStudyStage(topic.mastery_level);
+                  const weakCount = allWeakPoints.filter(
+                    (w) => w.status === 'active' && w.topic_id === topic.id,
+                  ).length;
+                  const busy = busyTopicIds.includes(topic.id);
+                  const isTeaching = selectedTopic?.id === topic.id;
 
-                  if (items.length === 0) {
-                    return (
-                      <p className="py-6 text-center text-xs text-[var(--color-ink-muted)]">
-                        {colKey === 'to_study'
-                          ? 'No queued units for this filter. Add a syllabus unit above.'
-                          : 'Drag a syllabus unit here or tap stage arrows.'}
-                      </p>
-                    );
-                  }
-
-                  return items.map((topic) => {
-                    const course = courseById.get(topic.course_id);
-                    const weakCount = allWeakPoints.filter(
-                      (w) => w.status === 'active' && w.topic_id === topic.id,
-                    ).length;
-                    const busy = busyTopicIds.includes(topic.id);
-                    const isTeaching = selectedTopic?.id === topic.id;
-                    const prevCol = colIdx > 0 ? STUDY_KANBAN_COLUMNS[colIdx - 1] : null;
-                    const nextCol = colIdx < STUDY_KANBAN_COLUMNS.length - 1 ? STUDY_KANBAN_COLUMNS[colIdx + 1] : null;
-
-                    return (
-                      <div
-                        key={topic.id}
-                        draggable={!busy}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('text/plain', String(topic.id));
-                          setDragTopicId(topic.id);
-                        }}
-                        className={`rounded-[6px] border-[1.5px] bg-[var(--color-paper-card)] p-3 text-xs transition-shadow ${
-                          isTeaching
-                            ? 'border-[var(--color-ink)] ring-2 ring-[var(--color-highlighter)]'
-                            : weakCount > 0
-                              ? 'border-[var(--color-pen-red)]'
-                              : 'border-[var(--color-ink)]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                  return (
+                    <PaperCard
+                      key={topic.id}
+                      padding="md"
+                      className={
+                        isTeaching
+                          ? 'ring-2 ring-[var(--color-highlighter)]'
+                          : weakCount > 0
+                            ? 'border-[var(--color-pen-red)]'
+                            : ''
+                      }
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
                             {course?.code ?? `Course #${topic.course_id}`} · {topic.estimated_minutes}m
                           </span>
-                          {weakCount > 0 ? (
-                            <StampBadge variant="due" className="tabular-nums">
-                              {weakCount} WEAK Q
-                            </StampBadge>
-                          ) : (
-                            <span className="tabular-nums font-bold text-[var(--color-ink)]">{topic.mastery_level}%</span>
-                          )}
+                          <h3 className="mt-0.5 text-lg leading-snug text-[var(--color-ink)]">
+                            {topic.name}
+                          </h3>
                         </div>
-
-                        <p className="mt-1 font-heading text-sm font-bold leading-snug text-[var(--color-ink)]">
-                          {topic.name}
-                        </p>
-
-                        {topic.notes && (
-                          <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[var(--color-ink-muted)]">
-                            {topic.notes}
-                          </p>
+                        {weakCount > 0 ? (
+                          <StampBadge variant="due" className="tabular-nums shrink-0">
+                            {weakCount} WEAK Q
+                          </StampBadge>
+                        ) : (
+                          <StampBadge variant={currentStage === 'mastered' ? 'done' : 'neutral'} className="tabular-nums shrink-0">
+                            {topic.mastery_level}%
+                          </StampBadge>
                         )}
-
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded border border-[var(--color-ink)] bg-[var(--color-paper)]">
-                          <div
-                            className="h-full bg-[var(--color-highlighter)] transition-all duration-200"
-                            style={{ width: `${Math.min(100, Math.max(0, topic.mastery_level))}%` }}
-                          />
-                        </div>
-
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectTopicAndTeach(topic)}
-                            className="press-feedback flex-1 rounded border border-[var(--color-ink)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-semibold text-[var(--color-ink)] hover:bg-[var(--color-paper-muted)]"
-                          >
-                            Teach &amp; Quiz
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedTopic(topic);
-                              setTimerCourseId(topic.course_id);
-                              pushToast(`Focus timer linked to ${course?.code ?? 'course'}: ${topic.name}`, 'info');
-                            }}
-                            className="press-feedback rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-1 text-[11px] font-medium text-[var(--color-ink-muted)] hover:border-[var(--color-ink)] hover:text-[var(--color-ink)]"
-                          >
-                            Focus
-                          </button>
-                        </div>
-
-                        <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-[var(--color-border-hairline)] pt-2">
-                          <button
-                            type="button"
-                            disabled={busy || !prevCol}
-                            onClick={() => prevCol && handleMoveTopicStage(topic, prevCol.key)}
-                            aria-label={prevCol ? `Move ${topic.name} back to ${prevCol.label}` : 'At first stage'}
-                            className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink)] disabled:opacity-35"
-                          >
-                            <ArrowLeft size={11} weight="regular" />
-                            <span>{prevCol ? prevCol.label : 'Start'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy || !nextCol}
-                            onClick={() => nextCol && handleMoveTopicStage(topic, nextCol.key)}
-                            aria-label={nextCol ? `Advance ${topic.name} to ${nextCol.label}` : 'Mastered'}
-                            className="press-feedback inline-flex items-center gap-1 rounded border border-[var(--color-ink)] bg-[var(--color-highlighter)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-highlighter-ink)] disabled:opacity-35"
-                          >
-                            <span>{nextCol ? nextCol.label : 'Done'}</span>
-                            <ArrowRight size={11} weight="regular" />
-                          </button>
-                        </div>
                       </div>
-                    );
-                  });
-                }}
-              />
+
+                      {topic.notes && (
+                        <p className="mt-1.5 line-clamp-2 text-xs text-[var(--color-ink-muted)]">
+                          {topic.notes}
+                        </p>
+                      )}
+
+                      {/* Mastery bar */}
+                      <div className="mt-3 h-2 w-full overflow-hidden rounded-[4px] border border-[var(--color-ink)] bg-[var(--color-paper)]">
+                        <div
+                          className={`h-full transition-all duration-200 ${
+                            currentStage === 'mastered' ? 'bg-[var(--color-margin-green)]' : 'bg-[var(--color-highlighter)]'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, topic.mastery_level))}%` }}
+                        />
+                      </div>
+
+                      {/* Interactive 4-Step Readiness Stepper */}
+                      <div
+                        className="mt-3 grid grid-cols-4 gap-1 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-1 text-[11px]"
+                        role="group"
+                        aria-label={`Set stage for ${topic.name}`}
+                      >
+                        {STUDY_KANBAN_COLUMNS.map((st) => {
+                          const active = currentStage === st.key;
+                          return (
+                            <button
+                              key={st.key}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleMoveTopicStage(topic, st.key)}
+                              className={`press-feedback rounded-[4px] px-1.5 py-1 font-semibold transition-colors ${
+                                active
+                                  ? st.key === 'mastered'
+                                    ? 'bg-[var(--color-margin-green)] text-white'
+                                    : 'bg-[var(--color-highlighter)] text-[var(--color-highlighter-ink)] border border-[var(--color-ink)]'
+                                  : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-paper-muted)] hover:text-[var(--color-ink)]'
+                              }`}
+                            >
+                              {st.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          variant="highlighter"
+                          size="sm"
+                          onClick={() => handleSelectTopicAndTeach(topic)}
+                          className="flex-1"
+                        >
+                          <BookOpen size={14} weight="regular" />
+                          <span>Teach &amp; Quiz</span>
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setSelectedTopic(topic);
+                            setTimerCourseId(topic.course_id);
+                            pushToast(`Focus timer linked to ${course?.code ?? 'course'}: ${topic.name}`, 'info');
+                          }}
+                        >
+                          <Timer size={14} weight="regular" />
+                          <span>Focus</span>
+                        </Button>
+                      </div>
+                    </PaperCard>
+                  );
+                })}
+              </div>
             );
           })()}
 
@@ -820,7 +837,7 @@ export function StudyPage() {
                     </div>
                   ) : (
                     <p className="mt-3 text-sm text-[var(--color-ink-muted)]">
-                      Tap &ldquo;Teach &amp; Quiz&rdquo; on any Kanban card above to get a first-principles explanation and 2–3 recall questions. Passing moves the card automatically toward Revision and Mastered.
+                      Tap &ldquo;Teach &amp; Quiz&rdquo; on any unit card above to get a first-principles explanation and 2–3 recall questions. Passing advances mastery automatically toward Revision and Mastered.
                     </p>
                   )}
 

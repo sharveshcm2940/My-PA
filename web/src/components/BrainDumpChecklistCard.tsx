@@ -61,7 +61,7 @@ export function BrainDumpChecklistCard({
               Open Today &rarr;
             </Link>
             <Link to="/tasks" className="text-[var(--color-ink)] no-underline hover:underline">
-              View Kanban &rarr;
+              View Tasks &rarr;
             </Link>
           </div>
         </div>

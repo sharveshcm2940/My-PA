@@ -611,3 +611,100 @@ def test_midnight_rollover_marks_carried_over_without_duplicates(tmp_path: Path)
 
         alert_cnt = conn.execute("SELECT COUNT(*) FROM notification_deliveries WHERE notification_type = 'carry_over'").fetchone()[0]
         assert alert_cnt == 1
+
+
+def test_daily_routine_maintenance_and_10pm_followed_check(routine_client) -> None:
+    client: TestClient = routine_client["client"]
+    csrf: str = routine_client["csrf"]
+    uid: int = routine_client["uid"]
+    db_file: Path = routine_client["db_file"]
+    ist = ZoneInfo("Asia/Kolkata")
+    today_ist = datetime.now(ist).date()
+    today_iso = today_ist.isoformat()
+
+    # Create two routine blocks + edit one
+    r1 = client.post(
+        "/notifications/routine/items",
+        json={"title": "Morning Coding Drill", "time_slot": "07:30", "duration_minutes": 45, "category": "placement"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r1.status_code == 201
+    r2 = client.post(
+        "/notifications/routine/items",
+        json={"title": "Night Subject Recap", "time_slot": "21:00", "duration_minutes": 30, "category": "revision"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r2.status_code == 201
+    r1_id = r1.json()["id"]
+    r2_id = r2.json()["id"]
+
+    upd = client.patch(
+        f"/notifications/routine/items/{r1_id}",
+        json={"duration_minutes": 60},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["duration_minutes"] == 60
+
+    # Mark first routine block followed today, leave second pending
+    tog = client.post(
+        f"/notifications/routine/today/{r1_id}/toggle",
+        json={"status": "followed", "log_date": today_iso},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert tog.status_code == 200
+    assert tog.json()["followed_count"] == 1
+    assert tog.json()["pending_count"] == 1
+    assert tog.json()["adherence_percent"] == 50
+
+    # At 10:00 PM IST, notification asks whether today's routine was followed, naming ONLY unfollowed item
+    settings = Settings(
+        **{
+            **get_settings().__dict__,
+            "db_path": str(db_file),
+        }
+    )
+    conn = create_connection(str(db_file))
+    try:
+        ev = notification_service.evaluate_and_send_for_user(
+            conn,
+            user_id=uid,
+            now_local=datetime(today_ist.year, today_ist.month, today_ist.day, 22, 1, tzinfo=ist),
+            settings=settings,
+        )
+        ev_items = [x for x in ev if x.notification_type == "evening_checkin"]
+        assert len(ev_items) == 1
+        assert ev_items[0].title == "Did you follow today's routine?"
+        assert "Night Subject Recap" in ev_items[0].body
+        assert "Morning Coding Drill" not in ev_items[0].body
+    finally:
+        conn.close()
+
+    # Tapping "Followed all" marks the unfollowed step followed too -> 100% adherence!
+    resp = client.post(
+        "/notifications/routine/evening-response",
+        json={"mode": "all_done", "routine_date": today_iso},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["followed_routine_count"] == 1
+
+    today_after = client.get(f"/notifications/routine/today?today_date={today_iso}").json()
+    assert today_after["followed_count"] == 2
+    assert today_after["adherence_percent"] == 100
+
+    # Verify evening card payload flips to all-done confirmation without asking again
+    conn2 = create_connection(str(db_file))
+    try:
+        e_title, _e_body, e_payload = notification_service._build_evening_message(
+            conn2, today_date=today_ist, tz_name="Asia/Kolkata", user_id=uid, settings=settings
+        )
+        assert e_payload["all_done"] is True
+        assert "2 routine step(s) followed today" in e_title
+    finally:
+        conn2.close()
+
+    # Delete test item cleanly
+    del_resp = client.delete(f"/notifications/routine/items/{r2_id}", headers={"X-CSRF-Token": csrf})
+    assert del_resp.status_code == 204
+

@@ -5,13 +5,17 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.routers.auth import get_current_user
 from app.schemas.auth import AuthMessageResponse
 from app.schemas.notifications import (
+    DailyRoutineItemCreate,
+    DailyRoutineItemRead,
+    DailyRoutineItemUpdate,
+    DailyRoutineToggleRequest,
     DevTriggerRequest,
     EveningRoutineActionRequest,
     EveningRoutineActionResponse,
@@ -22,6 +26,7 @@ from app.schemas.notifications import (
     PushUnsubscribeRequest,
     RoutineSettingsRead,
     RoutineSettingsUpdate,
+    TodayRoutineSummaryRead,
     VapidPublicKeyRead,
 )
 from app.services import auth_service, notification_service, scheduler_service
@@ -100,6 +105,107 @@ def save_routine_settings(
 ) -> RoutineSettingsRead:
     auth_service.require_csrf(request, settings)
     return notification_service.update_routine_settings(db, int(user["id"]), payload, settings)
+
+
+@router.get("/routine/items", response_model=TodayRoutineSummaryRead)
+def list_routine_items(
+    include_inactive: bool = Query(default=True),
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TodayRoutineSummaryRead:
+    return notification_service.list_daily_routine(
+        db,
+        user_id=int(user["id"]),
+        settings=settings,
+        include_inactive=include_inactive,
+    )
+
+
+@router.post("/routine/items", response_model=DailyRoutineItemRead, status_code=status.HTTP_201_CREATED)
+def create_routine_item(
+    payload: DailyRoutineItemCreate,
+    request: Request,
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DailyRoutineItemRead:
+    auth_service.require_csrf(request, settings)
+    return notification_service.create_daily_routine_item(
+        db, user_id=int(user["id"]), payload=payload, settings=settings
+    )
+
+
+@router.post("/routine/items/starter", response_model=TodayRoutineSummaryRead)
+def load_starter_routine_items(
+    request: Request,
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TodayRoutineSummaryRead:
+    auth_service.require_csrf(request, settings)
+    return notification_service.load_starter_daily_routine(
+        db, user_id=int(user["id"]), settings=settings
+    )
+
+
+@router.patch("/routine/items/{item_id}", response_model=DailyRoutineItemRead)
+def update_routine_item(
+    item_id: int,
+    payload: DailyRoutineItemUpdate,
+    request: Request,
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> DailyRoutineItemRead:
+    auth_service.require_csrf(request, settings)
+    return notification_service.update_daily_routine_item(
+        db, user_id=int(user["id"]), item_id=item_id, payload=payload, settings=settings
+    )
+
+
+@router.delete("/routine/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_routine_item(
+    item_id: int,
+    request: Request,
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    auth_service.require_csrf(request, settings)
+    notification_service.delete_daily_routine_item(db, user_id=int(user["id"]), item_id=item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/routine/today", response_model=TodayRoutineSummaryRead)
+def get_today_routine(
+    today_date: date | None = Query(default=None),
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TodayRoutineSummaryRead:
+    return notification_service.list_daily_routine(
+        db,
+        user_id=int(user["id"]),
+        settings=settings,
+        today_date=today_date,
+        include_inactive=False,
+    )
+
+
+@router.post("/routine/today/{item_id}/toggle", response_model=TodayRoutineSummaryRead)
+def toggle_today_routine(
+    item_id: int,
+    payload: DailyRoutineToggleRequest,
+    request: Request,
+    user: sqlite3.Row = Depends(get_current_user),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> TodayRoutineSummaryRead:
+    auth_service.require_csrf(request, settings)
+    return notification_service.toggle_daily_routine_log(
+        db, user_id=int(user["id"]), item_id=item_id, payload=payload, settings=settings
+    )
 
 
 @router.get("/in-app", response_model=InAppNotificationCenterRead)

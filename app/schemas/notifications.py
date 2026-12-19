@@ -93,6 +93,15 @@ class EveningRoutineTaskRef(BaseModel):
     carried_over: bool = False
 
 
+class RoutineHabitRef(BaseModel):
+    id: int
+    title: str
+    time_slot: str
+    duration_minutes: int
+    category: str
+    status: Literal["pending", "followed", "skipped"] = "pending"
+
+
 class InAppRoutineCard(BaseModel):
     notification_id: int
     kind: Literal["morning_plan", "evening_checkin", "all_done"]
@@ -100,6 +109,7 @@ class InAppRoutineCard(BaseModel):
     body: str
     actions: list[RoutineActionButton] = Field(default_factory=list)
     items: list[EveningRoutineTaskRef] = Field(default_factory=list)
+    routine_items: list[RoutineHabitRef] = Field(default_factory=list)
     is_empty: bool = False
     all_done: bool = False
     total_today_count: int = 0
@@ -124,6 +134,7 @@ EveningRoutineMode = Literal["all_done", "some_done", "not_yet"]
 class EveningRoutineActionRequest(BaseModel):
     mode: EveningRoutineMode
     completed_task_ids: list[int] = Field(default_factory=list)
+    followed_routine_ids: list[int] = Field(default_factory=list)
     reason: str = Field(default="", max_length=200)
     custom_note: str = Field(default="", max_length=500)
     routine_date: str | None = None
@@ -132,10 +143,69 @@ class EveningRoutineActionRequest(BaseModel):
 class EveningRoutineActionResponse(BaseModel):
     mode: EveningRoutineMode
     completed_count: int
+    followed_routine_count: int = 0
     carried_over_count: int
     carried_over_titles: list[str] = Field(default_factory=list)
     message: str
     next_due_date: str
+
+
+RoutineItemStatus = Literal["pending", "followed", "skipped"]
+
+
+class DailyRoutineItemCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=180)
+    time_slot: str = Field(default="07:30", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    duration_minutes: int = Field(default=30, ge=5, le=600)
+    category: str = Field(default="study", min_length=1, max_length=60)
+    is_active: bool = True
+
+
+class DailyRoutineItemUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    time_slot: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    duration_minutes: int | None = Field(default=None, ge=5, le=600)
+    category: str | None = Field(default=None, min_length=1, max_length=60)
+    is_active: bool | None = None
+    sort_order: int | None = Field(default=None, ge=0, le=1000)
+
+
+class RoutineDayDot(BaseModel):
+    date: str
+    label: str
+    status: RoutineItemStatus
+
+
+class DailyRoutineItemRead(BaseModel):
+    id: int
+    title: str
+    time_slot: str
+    duration_minutes: int
+    category: str
+    is_active: bool
+    sort_order: int
+    today_status: RoutineItemStatus = "pending"
+    today_reason: str = ""
+    weekly_followed: int = 0
+    last_7_days: list[RoutineDayDot] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class DailyRoutineToggleRequest(BaseModel):
+    status: RoutineItemStatus
+    reason: str = Field(default="", max_length=200)
+    log_date: str | None = None
+
+
+class TodayRoutineSummaryRead(BaseModel):
+    date: str
+    total_count: int
+    followed_count: int
+    skipped_count: int
+    pending_count: int
+    adherence_percent: int
+    items: list[DailyRoutineItemRead] = Field(default_factory=list)
 
 
 class DevTriggerRequest(BaseModel):

@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   BookOpen,
   Briefcase,
+  CalendarCheck,
   ChartLineUp,
   ChatText,
   CheckSquare,
@@ -37,6 +38,7 @@ const PRIMARY_NAV = [
 ] as const;
 
 const SECONDARY_NAV = [
+  { to: '/routine', label: 'Daily Routine', icon: CalendarCheck },
   { to: '/chat', label: 'Chat with iduppu azhagi', icon: ChatText },
   { to: '/marks', label: 'Marks & CGPA', icon: ChartLineUp },
   { to: '/review', label: 'Weekly Review', icon: Notebook },

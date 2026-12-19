@@ -96,7 +96,7 @@ function AssignedChecklistBlock({ actions }: { actions: ChatAssignedAction[] }) 
               Assigned Checklist ({taskActions.length})
             </span>
             <Link to="/tasks" className="text-xs font-semibold text-[var(--color-sky-blue)] no-underline hover:underline">
-              Open Kanban &rarr;
+              Open Tasks &rarr;
             </Link>
           </div>
           <div className="flex flex-col gap-2">

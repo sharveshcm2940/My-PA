@@ -13,6 +13,10 @@ from pywebpush import WebPushException, webpush
 from app.config import Settings
 from app.exceptions import NotFoundError, ValidationDomainError
 from app.schemas.notifications import (
+    DailyRoutineItemCreate,
+    DailyRoutineItemRead,
+    DailyRoutineItemUpdate,
+    DailyRoutineToggleRequest,
     EveningRoutineActionRequest,
     EveningRoutineActionResponse,
     EveningRoutineTaskRef,
@@ -22,8 +26,11 @@ from app.schemas.notifications import (
     NotificationType,
     PushSubscriptionRequest,
     RoutineActionButton,
+    RoutineDayDot,
+    RoutineHabitRef,
     RoutineSettingsRead,
     RoutineSettingsUpdate,
+    TodayRoutineSummaryRead,
 )
 from app.schemas.tasks import TaskUpdate
 from app.services import tasks_service
@@ -186,16 +193,292 @@ def get_subscription_count(conn: sqlite3.Connection, user_id: int) -> int:
     return int(row[0]) if row else 0
 
 
+def list_daily_routine(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    settings: Settings,
+    today_date: date | None = None,
+    include_inactive: bool = False,
+) -> TodayRoutineSummaryRead:
+    """List user's daily routine steps with today's adherence and 7-day history."""
+    routine_cfg = get_routine_settings(conn, user_id, settings)
+    _tz_name, user_tz = _resolve_tz(routine_cfg.routine_timezone, settings.timezone)
+    ref = today_date or datetime.now(user_tz).date()
+    ref_iso = ref.isoformat()
+    start_day = ref - timedelta(days=6)
+
+    where_active = "" if include_inactive else "AND is_active = 1"
+    rows = conn.execute(
+        f"""
+        SELECT * FROM daily_routine_items
+        WHERE user_id = ? {where_active}
+        ORDER BY is_active DESC, time_slot ASC, sort_order ASC, id ASC
+        """,
+        (user_id,),
+    ).fetchall()
+
+    log_rows = conn.execute(
+        """
+        SELECT routine_item_id, log_date, status, reason
+        FROM daily_routine_logs
+        WHERE user_id = ? AND log_date >= ? AND log_date <= ?
+        """,
+        (user_id, start_day.isoformat(), ref_iso),
+    ).fetchall()
+    log_map: dict[tuple[int, str], tuple[str, str]] = {
+        (int(r["routine_item_id"]), str(r["log_date"])): (str(r["status"]), str(r["reason"] or ""))
+        for r in log_rows
+    }
+
+    items: list[DailyRoutineItemRead] = []
+    followed_count = 0
+    skipped_count = 0
+    pending_count = 0
+
+    for row in rows:
+        iid = int(row["id"])
+        today_status, today_reason = log_map.get((iid, ref_iso), ("pending", ""))
+        dots: list[RoutineDayDot] = []
+        weekly_followed = 0
+        for offset in range(7):
+            d = start_day + timedelta(days=offset)
+            d_iso = d.isoformat()
+            st = log_map.get((iid, d_iso), ("pending", ""))[0]
+            if st == "followed":
+                weekly_followed += 1
+            dots.append(RoutineDayDot(date=d_iso, label=d.strftime("%a")[:2], status=st))  # type: ignore[arg-type]
+
+        if bool(row["is_active"]):
+            if today_status == "followed":
+                followed_count += 1
+            elif today_status == "skipped":
+                skipped_count += 1
+            else:
+                pending_count += 1
+
+        items.append(
+            DailyRoutineItemRead(
+                id=iid,
+                title=str(row["title"]),
+                time_slot=str(row["time_slot"]),
+                duration_minutes=int(row["duration_minutes"]),
+                category=str(row["category"]),
+                is_active=bool(row["is_active"]),
+                sort_order=int(row["sort_order"]),
+                today_status=today_status,  # type: ignore[arg-type]
+                today_reason=today_reason,
+                weekly_followed=weekly_followed,
+                last_7_days=dots,
+                created_at=str(row["created_at"]),
+                updated_at=str(row["updated_at"]),
+            )
+        )
+
+    active_total = sum(1 for it in items if it.is_active)
+    adherence = round((followed_count / active_total) * 100) if active_total > 0 else 0
+    return TodayRoutineSummaryRead(
+        date=ref_iso,
+        total_count=active_total,
+        followed_count=followed_count,
+        skipped_count=skipped_count,
+        pending_count=pending_count,
+        adherence_percent=adherence,
+        items=items,
+    )
+
+
+def create_daily_routine_item(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    payload: DailyRoutineItemCreate,
+    settings: Settings,
+) -> DailyRoutineItemRead:
+    now = _utc_now_iso()
+    max_order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), 0) FROM daily_routine_items WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()[0]
+    cur = conn.execute(
+        """
+        INSERT INTO daily_routine_items
+            (user_id, title, time_slot, duration_minutes, category, is_active, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user_id,
+            payload.title.strip(),
+            payload.time_slot,
+            payload.duration_minutes,
+            payload.category.strip() or "study",
+            int(payload.is_active),
+            int(max_order) + 1,
+            now,
+            now,
+        ),
+    )
+    created_id = int(cur.lastrowid)
+    summary = list_daily_routine(conn, user_id=user_id, settings=settings, include_inactive=True)
+    return next(it for it in summary.items if it.id == created_id)
+
+
+def update_daily_routine_item(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    item_id: int,
+    payload: DailyRoutineItemUpdate,
+    settings: Settings,
+) -> DailyRoutineItemRead:
+    existing = conn.execute(
+        "SELECT * FROM daily_routine_items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    ).fetchone()
+    if existing is None:
+        raise NotFoundError(f"Routine item {item_id} not found.")
+    fields = payload.model_dump(exclude_unset=True)
+    now = _utc_now_iso()
+    conn.execute(
+        """
+        UPDATE daily_routine_items
+        SET title = ?, time_slot = ?, duration_minutes = ?, category = ?,
+            is_active = ?, sort_order = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?
+        """,
+        (
+            str(fields["title"]).strip() if "title" in fields else existing["title"],
+            fields.get("time_slot", existing["time_slot"]),
+            fields.get("duration_minutes", existing["duration_minutes"]),
+            str(fields["category"]).strip() if "category" in fields else existing["category"],
+            int(bool(fields.get("is_active", bool(existing["is_active"])))),
+            fields.get("sort_order", existing["sort_order"]),
+            now,
+            item_id,
+            user_id,
+        ),
+    )
+    summary = list_daily_routine(conn, user_id=user_id, settings=settings, include_inactive=True)
+    return next(it for it in summary.items if it.id == item_id)
+
+
+def delete_daily_routine_item(conn: sqlite3.Connection, *, user_id: int, item_id: int) -> None:
+    cur = conn.execute(
+        "DELETE FROM daily_routine_items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    )
+    if cur.rowcount == 0:
+        raise NotFoundError(f"Routine item {item_id} not found.")
+
+
+def load_starter_daily_routine(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    settings: Settings,
+) -> TodayRoutineSummaryRead:
+    """Create starter study/placement routine blocks if the user asks to populate defaults."""
+    starters = [
+        ("07:30", "Plan top 3 priorities & quick brain dump", 15, "planning"),
+        ("08:00", "Focused coding & logic practice (without AI)", 60, "placement"),
+        ("18:30", "Core semester subject revision block", 60, "study"),
+        ("21:15", "Flashcards & spaced weak-topic review", 25, "revision"),
+    ]
+    existing_titles = {
+        str(r["title"]).strip().lower()
+        for r in conn.execute("SELECT title FROM daily_routine_items WHERE user_id = ?", (user_id,)).fetchall()
+    }
+    for slot, title, mins, cat in starters:
+        if title.lower() not in existing_titles:
+            create_daily_routine_item(
+                conn,
+                user_id=user_id,
+                payload=DailyRoutineItemCreate(
+                    title=title,
+                    time_slot=slot,
+                    duration_minutes=mins,
+                    category=cat,
+                    is_active=True,
+                ),
+                settings=settings,
+            )
+    return list_daily_routine(conn, user_id=user_id, settings=settings, include_inactive=False)
+
+
+def toggle_daily_routine_log(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int,
+    item_id: int,
+    payload: DailyRoutineToggleRequest,
+    settings: Settings,
+) -> TodayRoutineSummaryRead:
+    existing = conn.execute(
+        "SELECT id FROM daily_routine_items WHERE id = ? AND user_id = ?",
+        (item_id, user_id),
+    ).fetchone()
+    if existing is None:
+        raise NotFoundError(f"Routine item {item_id} not found.")
+
+    routine_cfg = get_routine_settings(conn, user_id, settings)
+    _tz_name, user_tz = _resolve_tz(routine_cfg.routine_timezone, settings.timezone)
+    target_date = payload.log_date[:10] if payload.log_date else datetime.now(user_tz).date().isoformat()
+    now = _utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO daily_routine_logs (user_id, routine_item_id, log_date, status, reason, checked_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(routine_item_id, log_date) DO UPDATE SET
+            status = excluded.status,
+            reason = excluded.reason,
+            checked_at = excluded.checked_at
+        """,
+        (
+            user_id,
+            item_id,
+            target_date,
+            payload.status,
+            payload.reason.strip(),
+            now if payload.status != "pending" else None,
+        ),
+    )
+    return list_daily_routine(
+        conn,
+        user_id=user_id,
+        settings=settings,
+        today_date=date.fromisoformat(target_date),
+        include_inactive=False,
+    )
+
+
 def _build_morning_message(
     conn: sqlite3.Connection,
     *,
     user_name: str,
     today_date: date,
     tz_name: str,
+    user_id: int | None = None,
+    settings: Settings | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     checklist = tasks_service.list_today_checklist(conn, today_date=today_date, timezone_name=tz_name)
     first_name = (user_name or "").strip().split()[0] if (user_name or "").strip() else "there"
     title = f"Morning, {first_name}. Here's today's list."
+
+    routine_refs: list[dict[str, Any]] = []
+    if user_id is not None and settings is not None:
+        r_sum = list_daily_routine(conn, user_id=user_id, settings=settings, today_date=today_date)
+        routine_refs = [
+            {
+                "id": it.id,
+                "title": it.title,
+                "time_slot": it.time_slot,
+                "duration_minutes": it.duration_minutes,
+                "category": it.category,
+                "status": it.today_status,
+            }
+            for it in r_sum.items
+            if it.today_status != "followed"
+        ]
 
     unticked = [t for t in checklist.tasks if t.status != "completed"]
     actions = [
@@ -203,7 +486,10 @@ def _build_morning_message(
         {"action": "add_more", "title": "Add more"},
     ]
 
-    if not unticked:
+    combined_labels = [t.title for t in unticked] + [
+        f"{r['time_slot']} {r['title']}" for r in routine_refs
+    ]
+    if not combined_labels:
         if checklist.done_count > 0:
             body = f"All {checklist.done_count} item(s) done already. Add more if anything comes up."
             is_empty = False
@@ -211,15 +497,15 @@ def _build_morning_message(
             body = "Nothing on your list yet. Tell me what you need to do today."
             is_empty = True
     else:
-        names = ", ".join(t.title for t in unticked[:5])
-        extra = f", and {len(unticked) - 5} more" if len(unticked) > 5 else ""
+        names = ", ".join(combined_labels[:5])
+        extra = f", and {len(combined_labels) - 5} more" if len(combined_labels) > 5 else ""
         body = f"{names}{extra}"
         is_empty = False
 
     payload: dict[str, Any] = {
         "kind": "morning_plan",
         "is_empty": is_empty,
-        "all_done": checklist.all_done,
+        "all_done": checklist.all_done and len(routine_refs) == 0,
         "actions": actions,
         "items": [
             {
@@ -232,6 +518,7 @@ def _build_morning_message(
             }
             for t in unticked
         ],
+        "routine_items": routine_refs,
         "total_today_count": checklist.total_count,
         "done_today_count": checklist.done_count,
     }
@@ -243,19 +530,94 @@ def _build_evening_message(
     *,
     today_date: date,
     tz_name: str,
+    user_id: int | None = None,
+    settings: Settings | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     checklist = tasks_service.list_today_checklist(conn, today_date=today_date, timezone_name=tz_name)
     unticked = [t for t in checklist.tasks if t.status != "completed"]
 
+    routine_total = 0
+    routine_followed = 0
+    open_routine: list[dict[str, Any]] = []
+    if user_id is not None and settings is not None:
+        r_sum = list_daily_routine(conn, user_id=user_id, settings=settings, today_date=today_date)
+        routine_total = r_sum.total_count
+        routine_followed = r_sum.followed_count
+        open_routine = [
+            {
+                "id": it.id,
+                "title": it.title,
+                "time_slot": it.time_slot,
+                "duration_minutes": it.duration_minutes,
+                "category": it.category,
+                "status": it.today_status,
+            }
+            for it in r_sum.items
+            if it.today_status != "followed"
+        ]
+
+    # When daily routine items exist, ask whether today's routine & list were followed or not.
+    if routine_total > 0:
+        if not open_routine and not unticked:
+            total_combined = routine_followed + checklist.done_count
+            title = (
+                f"All {routine_followed} routine step(s) followed today."
+                if checklist.total_count == 0
+                else f"All {total_combined} routine & list items followed today."
+            )
+            payload: dict[str, Any] = {
+                "kind": "all_done",
+                "is_empty": False,
+                "all_done": True,
+                "actions": [],
+                "items": [],
+                "routine_items": [],
+                "total_today_count": checklist.total_count + routine_total,
+                "done_today_count": checklist.done_count + routine_followed,
+            }
+            return title, "Today's routine and checklist are completely followed.", payload
+
+        open_names = [f"{r['time_slot']} {r['title']}" for r in open_routine] + [t.title for t in unticked]
+        names = ", ".join(open_names[:5])
+        extra = f", and {len(open_names) - 5} more" if len(open_names) > 5 else ""
+        actions = [
+            {"action": "all_done", "title": "Followed all"},
+            {"action": "some_done", "title": "Some followed"},
+            {"action": "not_yet", "title": "Not today"},
+        ]
+        payload = {
+            "kind": "evening_checkin",
+            "is_empty": False,
+            "all_done": False,
+            "actions": actions,
+            "items": [
+                {
+                    "id": t.id,
+                    "title": t.title,
+                    "course_category": t.course_category,
+                    "estimated_minutes": t.estimated_minutes,
+                    "due_date": t.due_date,
+                    "carried_over": t.carried_over,
+                }
+                for t in unticked
+            ],
+            "routine_items": open_routine,
+            "total_today_count": checklist.total_count + routine_total,
+            "done_today_count": checklist.done_count + routine_followed,
+        }
+        return "Did you follow today's routine?", f"{names}{extra}", payload
+
+    # Legacy task-only check-in behavior when no daily routine items are defined
     if checklist.total_count > 0 and not unticked:
         title = f"All {checklist.done_count} done today."
         body = "Everything on today's list is finished."
-        payload: dict[str, Any] = {
+        payload = {
             "kind": "all_done",
             "is_empty": False,
             "all_done": True,
             "actions": [],
             "items": [],
+            "routine_items": [],
             "total_today_count": checklist.total_count,
             "done_today_count": checklist.done_count,
         }
@@ -270,6 +632,7 @@ def _build_evening_message(
             "all_done": False,
             "actions": [{"action": "add_more", "title": "Add more"}],
             "items": [],
+            "routine_items": [],
             "total_today_count": 0,
             "done_today_count": 0,
         }
@@ -298,6 +661,7 @@ def _build_evening_message(
             }
             for t in unticked
         ],
+        "routine_items": [],
         "total_today_count": checklist.total_count,
         "done_today_count": checklist.done_count,
     }
@@ -472,7 +836,7 @@ def evaluate_and_send_for_user(
 
     if (morning_on and hm >= (m_t.hour, m_t.minute)) or "morning" in force_set:
         m_title, m_body, m_payload = _build_morning_message(
-            conn, user_name=user_name, today_date=today_date, tz_name=tz_name
+            conn, user_name=user_name, today_date=today_date, tz_name=tz_name, user_id=user_id, settings=settings
         )
         candidates.append(
             (
@@ -514,7 +878,7 @@ def evaluate_and_send_for_user(
 
     if (evening_on and hm >= (e_t.hour, e_t.minute)) or "evening" in force_set:
         e_title, e_body, e_payload = _build_evening_message(
-            conn, today_date=today_date, tz_name=tz_name
+            conn, today_date=today_date, tz_name=tz_name, user_id=user_id, settings=settings
         )
         candidates.append(
             (
@@ -640,7 +1004,7 @@ def get_in_app_notification_center(
     morning_card: InAppRoutineCard | None = None
     if morning_row is not None and morning_row["dismissed_at"] is None:
         m_title, m_body, m_payload = _build_morning_message(
-            conn, user_name=user_name, today_date=today_date, tz_name=tz_name
+            conn, user_name=user_name, today_date=today_date, tz_name=tz_name, user_id=user_id, settings=settings
         )
         morning_card = InAppRoutineCard(
             notification_id=int(morning_row["id"]),
@@ -649,6 +1013,7 @@ def get_in_app_notification_center(
             body=m_body,
             actions=[RoutineActionButton(**a) for a in m_payload.get("actions", [])],
             items=[EveningRoutineTaskRef(**it) for it in m_payload.get("items", [])],
+            routine_items=[RoutineHabitRef(**rt) for rt in m_payload.get("routine_items", [])],
             is_empty=bool(m_payload.get("is_empty", False)),
             all_done=bool(m_payload.get("all_done", False)),
             total_today_count=int(m_payload.get("total_today_count", 0)),
@@ -663,7 +1028,7 @@ def get_in_app_notification_center(
     evening_card: InAppRoutineCard | None = None
     if evening_row is not None and evening_row["dismissed_at"] is None:
         e_title, e_body, e_payload = _build_evening_message(
-            conn, today_date=today_date, tz_name=tz_name
+            conn, today_date=today_date, tz_name=tz_name, user_id=user_id, settings=settings
         )
         kind = "all_done" if e_payload.get("all_done") else "evening_checkin"
         evening_card = InAppRoutineCard(
@@ -673,6 +1038,7 @@ def get_in_app_notification_center(
             body=e_body,
             actions=[RoutineActionButton(**a) for a in e_payload.get("actions", [])],
             items=[EveningRoutineTaskRef(**it) for it in e_payload.get("items", [])],
+            routine_items=[RoutineHabitRef(**rt) for rt in e_payload.get("routine_items", [])],
             is_empty=bool(e_payload.get("is_empty", False)),
             all_done=bool(e_payload.get("all_done", False)),
             total_today_count=int(e_payload.get("total_today_count", 0)),
@@ -772,21 +1138,59 @@ def handle_evening_routine_action(
     unticked = [t for t in checklist.tasks if t.status != "completed"]
     unticked_ids = {t.id for t in unticked}
 
+    r_summary = list_daily_routine(conn, user_id=user_id, settings=settings, today_date=ref_date)
+    open_routine = [r for r in r_summary.items if r.today_status != "followed"]
+    open_routine_ids = {r.id for r in open_routine}
+
     completed_now = 0
+    followed_routine_now = 0
     carried_titles: list[str] = []
 
     if payload.mode == "all_done":
         for t in unticked:
             tasks_service.update_task(conn, t.id, TaskUpdate(status="completed"))
             completed_now += 1
+        for r in open_routine:
+            toggle_daily_routine_log(
+                conn,
+                user_id=user_id,
+                item_id=r.id,
+                payload=DailyRoutineToggleRequest(status="followed", log_date=today_str),
+                settings=settings,
+            )
+            followed_routine_now += 1
         total_done = checklist.done_count + completed_now
-        summary_msg = f"All {total_done} done today."
-        reflection = "All done"
+        summary_msg = (
+            f"Followed {r_summary.followed_count + followed_routine_now} routine step(s) and completed {total_done} task(s) today."
+            if r_summary.total_count > 0
+            else f"All {total_done} done today."
+        )
+        reflection = "All followed & done" if r_summary.total_count > 0 else "All done"
     elif payload.mode == "some_done":
         done_ids = {int(tid) for tid in payload.completed_task_ids if int(tid) in unticked_ids}
         for tid in done_ids:
             tasks_service.update_task(conn, tid, TaskUpdate(status="completed"))
             completed_now += 1
+
+        followed_r_ids = {int(rid) for rid in payload.followed_routine_ids if int(rid) in open_routine_ids}
+        for r in open_routine:
+            if r.id in followed_r_ids:
+                toggle_daily_routine_log(
+                    conn,
+                    user_id=user_id,
+                    item_id=r.id,
+                    payload=DailyRoutineToggleRequest(status="followed", log_date=today_str),
+                    settings=settings,
+                )
+                followed_routine_now += 1
+            else:
+                toggle_daily_routine_log(
+                    conn,
+                    user_id=user_id,
+                    item_id=r.id,
+                    payload=DailyRoutineToggleRequest(status="skipped", reason="Not followed today", log_date=today_str),
+                    settings=settings,
+                )
 
         remaining = [t for t in unticked if t.id not in done_ids]
         for t in remaining:
@@ -806,13 +1210,21 @@ def handle_evening_routine_action(
                 (today_str, tomorrow_str, now, now, t.id),
             )
         summary_msg = (
-            f"Marked {completed_now} done and carried over {len(carried_titles)} item(s) to {tomorrow_str}."
-            if carried_titles
+            f"Marked {completed_now} task(s) done, {followed_routine_now} routine step(s) followed, and carried over {len(carried_titles)} task(s) to {tomorrow_str}."
+            if (r_summary.total_count > 0 or carried_titles)
             else f"Marked {completed_now} done. Everything on today's list is finished."
         )
-        reflection = payload.custom_note.strip() or payload.reason.strip() or f"Completed {completed_now} item(s)"
+        reflection = payload.custom_note.strip() or payload.reason.strip() or f"Completed {completed_now} task(s), {followed_routine_now} routine step(s)"
     else:
         reason_text = payload.custom_note.strip() or payload.reason.strip() or "Not finished yet"
+        for r in open_routine:
+            toggle_daily_routine_log(
+                conn,
+                user_id=user_id,
+                item_id=r.id,
+                payload=DailyRoutineToggleRequest(status="skipped", reason=reason_text, log_date=today_str),
+                settings=settings,
+            )
         for t in unticked:
             carried_titles.append(t.title)
             conn.execute(
@@ -833,7 +1245,7 @@ def handle_evening_routine_action(
         summary_msg = (
             f"Carried over {len(carried_titles)} item(s) to {tomorrow_str} ({reason_text})."
             if carried_titles
-            else "No unticked items left to carry over."
+            else f"Logged 10 PM routine check ({reason_text})."
         )
         reflection = reason_text
 
@@ -940,6 +1352,7 @@ def handle_evening_routine_action(
     return EveningRoutineActionResponse(
         mode=payload.mode,
         completed_count=completed_now,
+        followed_routine_count=followed_routine_now,
         carried_over_count=len(carried_titles),
         carried_over_titles=carried_titles,
         message=summary_msg,

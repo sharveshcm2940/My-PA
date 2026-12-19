@@ -43,12 +43,14 @@ import {
   getTimeAwareGreeting,
   getTodayChecklist,
   getTodayPlan,
+  getTodayRoutine,
   listPendingReviews,
   notifyTasksChanged,
   parseBrainDump,
   runMorningPlan,
   submitEveningRoutineAction,
   TASKS_CHANGED_EVENT,
+  toggleTodayRoutine,
   updateTask,
   type BrainDumpParseResponse,
   type DailyPlanRead,
@@ -58,6 +60,7 @@ import {
   type StreakRead,
   type TaskItem,
   type TodayChecklistRead,
+  type TodayRoutineSummaryRead,
 } from '../lib/sensei';
 
 const TODAY_CACHE_KEY = 'sensei_today_plan_cache_v3';
@@ -113,6 +116,7 @@ export function TodayPage() {
 
   const [plan, setPlan] = useState<DailyPlanRead | null>(null);
   const [checklist, setChecklist] = useState<TodayChecklistRead | null>(null);
+  const [todayRoutine, setTodayRoutine] = useState<TodayRoutineSummaryRead | null>(null);
   const [routineData, setRoutineData] = useState<InAppNotificationCenterRead | null>(null);
   const [streak, setStreak] = useState<StreakRead | null>(null);
   const [pendingReview, setPendingReview] = useState<DailyReviewRead | null>(null);
@@ -138,6 +142,7 @@ export function TodayPage() {
   // 10 PM inline card interaction state
   const [eveningMode, setEveningMode] = useState<'idle' | 'some_done' | 'not_yet'>('idle');
   const [eveningSomeDoneIds, setEveningSomeDoneIds] = useState<number[]>([]);
+  const [eveningRoutineDoneIds, setEveningRoutineDoneIds] = useState<number[]>([]);
   const [eveningReason, setEveningReason] = useState<string>('Ran out of time');
   const [eveningCustomNote, setEveningCustomNote] = useState('');
   const [eveningSubmitting, setEveningSubmitting] = useState(false);
@@ -158,15 +163,17 @@ export function TodayPage() {
       const defaultDailyHours = user?.weekly_free_hours
         ? Math.max(1, Math.min(12, Math.round((user.weekly_free_hours / 7) * 2) / 2))
         : undefined;
-      const [planRes, todayRes, streakRes, pendingRes, notifRes] = await Promise.all([
+      const [planRes, todayRes, routineRes, streakRes, pendingRes, notifRes] = await Promise.all([
         getTodayPlan(defaultDailyHours),
         getTodayChecklist().catch(() => null),
+        getTodayRoutine().catch(() => null),
         getStudyStreak().catch(() => null),
         listPendingReviews().catch(() => []),
         getInAppNotifications().catch(() => null),
       ]);
       setPlan(planRes);
       if (todayRes) setChecklist(todayRes);
+      if (routineRes) setTodayRoutine(routineRes);
       setFreeHoursInput(String(planRes.free_hours));
       if (streakRes) setStreak(streakRes);
       setPendingReview(pendingRes[0] ?? null);
@@ -211,6 +218,7 @@ export function TodayPage() {
   useEffect(() => {
     const onChanged = () => {
       getTodayChecklist().then(setChecklist).catch(() => undefined);
+      getTodayRoutine().then(setTodayRoutine).catch(() => undefined);
       getInAppNotifications().then(setRoutineData).catch(() => undefined);
       getStudyStreak().then(setStreak).catch(() => undefined);
       getTodayPlan().then(setPlan).catch(() => undefined);
@@ -379,12 +387,25 @@ export function TodayPage() {
     }
   };
 
+  const handleToggleRoutineStep = async (routineId: number, followed: boolean) => {
+    try {
+      const updated = await toggleTodayRoutine(routineId, {
+        status: followed ? 'followed' : 'pending',
+      });
+      setTodayRoutine(updated);
+      notifyTasksChanged();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Couldn't update routine step.", 'error');
+    }
+  };
+
   const handleEveningCardSubmit = async (mode: 'all_done' | 'some_done' | 'not_yet') => {
     setEveningSubmitting(true);
     try {
       const res = await submitEveningRoutineAction({
         mode,
         completed_task_ids: mode === 'some_done' ? eveningSomeDoneIds : [],
+        followed_routine_ids: mode === 'some_done' ? eveningRoutineDoneIds : [],
         reason: mode === 'not_yet' ? eveningReason : '',
         custom_note: mode === 'not_yet' && eveningReason === 'Other' ? eveningCustomNote : '',
         routine_date: routineData?.routine_date,
@@ -394,6 +415,7 @@ export function TodayPage() {
       }
       setEveningMode('idle');
       setEveningSomeDoneIds([]);
+      setEveningRoutineDoneIds([]);
       setEveningCustomNote('');
       pushToast(res.message, 'success');
       notifyTasksChanged();
@@ -666,7 +688,7 @@ export function TodayPage() {
                       disabled={eveningSubmitting}
                       onClick={() => handleEveningCardSubmit('all_done')}
                     >
-                      All done
+                      {eveningCard.routine_items.length > 0 ? 'Followed all' : 'All done'}
                     </Button>
                     <Button
                       variant="secondary"
@@ -675,9 +697,10 @@ export function TodayPage() {
                       onClick={() => {
                         setEveningMode((m) => (m === 'some_done' ? 'idle' : 'some_done'));
                         setEveningSomeDoneIds([]);
+                        setEveningRoutineDoneIds([]);
                       }}
                     >
-                      Some done
+                      {eveningCard.routine_items.length > 0 ? 'Check each one' : 'Some done'}
                     </Button>
                     <Button
                       variant="secondary"
@@ -685,33 +708,63 @@ export function TodayPage() {
                       disabled={eveningSubmitting}
                       onClick={() => setEveningMode((m) => (m === 'not_yet' ? 'idle' : 'not_yet'))}
                     >
-                      Not yet
+                      {eveningCard.routine_items.length > 0 ? 'Not today' : 'Not yet'}
                     </Button>
                   </div>
 
                   {eveningMode === 'some_done' && (
                     <div className="rounded-[6px] border border-[var(--color-ink)] bg-[var(--color-paper-card)] p-3">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
-                        Tick what you finished; unticked items move to tomorrow:
-                      </p>
-                      <div className="flex flex-col gap-2">
-                        {eveningCard.items.map((it) => {
-                          const checked = eveningSomeDoneIds.includes(it.id);
-                          return (
-                            <PenCheckbox
-                              key={it.id}
-                              checked={checked}
-                              onChange={(next) =>
-                                setEveningSomeDoneIds((prev) =>
-                                  next ? [...prev, it.id] : prev.filter((id) => id !== it.id),
-                                )
-                              }
-                              label={it.title}
-                              meta={`${it.course_category} · ${it.estimated_minutes}m`}
-                            />
-                          );
-                        })}
-                      </div>
+                      {eveningCard.routine_items.length > 0 && (
+                        <div className="mb-3">
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                            Daily routine steps followed today:
+                          </p>
+                          <div className="flex flex-col gap-2">
+                            {eveningCard.routine_items.map((rt) => {
+                              const checked = eveningRoutineDoneIds.includes(rt.id);
+                              return (
+                                <PenCheckbox
+                                  key={`r-${rt.id}`}
+                                  checked={checked}
+                                  onChange={(next) =>
+                                    setEveningRoutineDoneIds((prev) =>
+                                      next ? [...prev, rt.id] : prev.filter((id) => id !== rt.id),
+                                    )
+                                  }
+                                  label={`${rt.time_slot} · ${rt.title}`}
+                                  meta={`${rt.category} · ${rt.duration_minutes}m`}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {eveningCard.items.length > 0 && (
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                            Tasks finished (unticked items move to tomorrow):
+                          </p>
+                          <div className="flex flex-col gap-2">
+                            {eveningCard.items.map((it) => {
+                              const checked = eveningSomeDoneIds.includes(it.id);
+                              return (
+                                <PenCheckbox
+                                  key={`t-${it.id}`}
+                                  checked={checked}
+                                  onChange={(next) =>
+                                    setEveningSomeDoneIds((prev) =>
+                                      next ? [...prev, it.id] : prev.filter((id) => id !== it.id),
+                                    )
+                                  }
+                                  label={it.title}
+                                  meta={`${it.course_category} · ${it.estimated_minutes}m`}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                       <div className="mt-3 flex justify-end gap-2">
                         <Button
                           variant="highlighter"
@@ -1009,6 +1062,64 @@ export function TodayPage() {
           </div>
         </div>
       </div>
+
+      {/* Daily Routine Strip */}
+      <PaperCard padding="md">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-2.5">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl">Daily Routine</h2>
+            {todayRoutine && todayRoutine.total_count > 0 && (
+              <StampBadge
+                variant={
+                  todayRoutine.followed_count === todayRoutine.total_count ? 'done' : 'neutral'
+                }
+                className="tabular-nums"
+              >
+                {todayRoutine.followed_count}/{todayRoutine.total_count} FOLLOWED
+              </StampBadge>
+            )}
+          </div>
+          <Link
+            to="/routine"
+            className="text-sm font-semibold text-[var(--color-sky-blue)] no-underline hover:underline"
+          >
+            {todayRoutine && todayRoutine.total_count > 0 ? 'Maintain routine' : 'Set up daily routine'} &rarr;
+          </Link>
+        </div>
+
+        {todayRoutine && todayRoutine.items.length > 0 ? (
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {todayRoutine.items.map((item) => {
+              const followed = item.today_status === 'followed';
+              return (
+                <div
+                  key={item.id}
+                  className={`flex items-start justify-between gap-2 rounded-[6px] border p-2.5 ${
+                    followed
+                      ? 'border-[var(--color-margin-green)] bg-[var(--color-margin-green-tint)]'
+                      : 'border-[var(--color-border-hairline)] bg-[var(--color-paper)]'
+                  }`}
+                >
+                  <PenCheckbox
+                    checked={followed}
+                    onChange={(next) => handleToggleRoutineStep(item.id, next)}
+                    label={item.title}
+                    meta={`${item.time_slot} · ${item.duration_minutes}m · ${item.category}`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--color-ink-muted)]">
+            No daily routine blocks configured yet.{' '}
+            <Link to="/routine" className="font-semibold text-[var(--color-sky-blue)] underline">
+              Create your daily routine
+            </Link>{' '}
+            so Sensei checks at 10:00 PM whether you followed it.
+          </p>
+        )}
+      </PaperCard>
 
       {/* Today's Checklist (ordered by priority & estimated minutes) */}
       <div id="today-checklist" ref={checklistSectionRef}>

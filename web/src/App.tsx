@@ -46,6 +46,9 @@ const PlacementPage = lazy(() =>
 const ReviewPage = lazy(() =>
   import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })),
 );
+const RoutinePage = lazy(() =>
+  import('./pages/RoutinePage').then((m) => ({ default: m.RoutinePage })),
+);
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
@@ -212,6 +215,16 @@ export function App() {
                   <ProtectedRoute>
                     <AppShell>
                       <ReviewPage />
+                    </AppShell>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/routine"
+                element={
+                  <ProtectedRoute>
+                    <AppShell>
+                      <RoutinePage />
                     </AppShell>
                   </ProtectedRoute>
                 }
