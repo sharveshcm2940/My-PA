@@ -13,7 +13,6 @@ import {
   HighlighterMark,
   InputField,
   MarginNote,
-  NotebookDoodle,
   PaperCard,
   SelectField,
   SkeletonCard,
@@ -967,159 +966,39 @@ export function MarksPage() {
         ) : null}
       </PaperCard>
 
-      {/* Course & Marks Breakdown Marksheet */}
-      <PaperCard padding="lg">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-3">
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
-              Registered Courses · Assessment Weightages
-            </span>
-            <h2 className="mt-0.5 text-xl">Courses &amp; internal weightages</h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <StampBadge variant="info" className="tabular-nums">
-              {courses.reduce((sum, c) => sum + c.credits, 0).toFixed(2)} CREDITS
-            </StampBadge>
-            <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">{courses.length} course(s)</span>
-          </div>
-        </div>
-
-        {courses.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 py-6 text-center">
-            <NotebookDoodle className="h-20 w-20" />
-            <p className="text-sm text-[var(--color-ink-muted)]">No courses recorded yet. Add your first course above.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)]">
-            <table className="w-full min-w-[700px] border-collapse text-xs">
-              <thead>
-                <tr className="bg-[var(--color-sky-blue)] text-white">
-                  <th rowSpan={2} className="border border-white/25 px-3 py-2 text-left font-bold">
-                    Subject Code -- Subject Name
-                  </th>
-                  <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
-                    SEM
-                  </th>
-                  <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
-                    CREDITS
-                  </th>
-                  <th colSpan={3} className="border border-white/25 px-2 py-1.5 text-center font-bold">
-                    FORMATIVE ASSESSMENT WEIGHTAGE
-                  </th>
-                  <th colSpan={2} className="border border-white/25 px-2 py-1.5 text-center font-bold">
-                    PROJECTED STANDING
-                  </th>
-                </tr>
-                <tr className="bg-[var(--color-sky-blue)] text-white">
-                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">INTERNALS</th>
-                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">ASSIGNMENTS</th>
-                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">GRADED WT</th>
-                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">EST %</th>
-                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">GRADE PT</th>
-                </tr>
-              </thead>
-              <tbody>
-                {courses.map((c) => {
-                  const matchingBand =
-                    c.estimated_percentage !== null
-                      ? [...scale]
-                          .sort((a, b) => b.min_percentage - a.min_percentage)
-                          .find((b) => (c.estimated_percentage as number) >= b.min_percentage)
-                      : null;
-                  return (
-                    <tr
-                      key={c.id}
-                      className="border-b border-[var(--color-border-hairline)] hover:bg-[var(--color-paper-muted)]/60"
-                    >
-                      <td className="px-3 py-2.5 font-medium text-[var(--color-ink)]">
-                        <span className="font-bold">{c.code}</span> -- {c.name}
-                        {c.is_retake && (
-                          <span className="ml-1.5 text-[11px] font-semibold text-[var(--color-sky-blue)]">
-                            (RETAKE)
-                          </span>
-                        )}
-                      </td>
-                      <td className="tabular-nums px-2.5 py-2.5 text-center">
-                        {String(c.semester).padStart(2, '0')}
-                      </td>
-                      <td className="tabular-nums px-2.5 py-2.5 text-center font-semibold">
-                        {c.credits.toFixed(2)}
-                      </td>
-                      <td className="tabular-nums px-2 py-2.5 text-center">
-                        {c.internal_earned_weightage !== null ? `${c.internal_earned_weightage.toFixed(1)}%` : '—'}
-                      </td>
-                      <td className="tabular-nums px-2 py-2.5 text-center">
-                        {c.assignment_earned_weightage !== null ? `${c.assignment_earned_weightage.toFixed(1)}%` : '—'}
-                      </td>
-                      <td className="tabular-nums px-2 py-2.5 text-center">
-                        {c.completed_weightage > 0 ? `${c.completed_weightage.toFixed(1)}%` : '—'}
-                      </td>
-                      <td className="tabular-nums px-2 py-2.5 text-center font-semibold">
-                        {c.estimated_percentage !== null ? `${c.estimated_percentage.toFixed(1)}%` : '—'}
-                      </td>
-                      <td className="tabular-nums px-2 py-2.5 text-center font-bold text-[var(--color-sky-blue)]">
-                        {c.estimated_grade_point !== null
-                          ? `${matchingBand ? `${matchingBand.letter_grade} · ` : ''}${c.estimated_grade_point}`
-                          : c.grade_point !== null
-                            ? `${c.grade_point}`
-                            : '—'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="border-t-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] text-xs font-bold">
-                  <td className="px-3 py-2 uppercase tracking-wider text-[var(--color-ink-muted)]">
-                    Total Registered
-                  </td>
-                  <td className="px-2.5 py-2 text-center">—</td>
-                  <td className="tabular-nums px-2.5 py-2 text-center">
-                    {courses.reduce((sum, c) => sum + c.credits, 0).toFixed(2)}
-                  </td>
-                  <td colSpan={5} className="px-3 py-2 text-right font-normal text-[var(--color-ink-muted)]">
-                    Add internals/assignments above to compute FA weightages &amp; projected standing.
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-
-        {assessments.length > 0 && (
-          <div className="mt-6 border-t border-[var(--color-border-hairline)] pt-4">
-            <h3 className="mb-3 text-base font-bold">Assessments &amp; upcoming exams</h3>
-            <div className="flex flex-col gap-2">
-              {assessments.map((a) => (
-                <div
-                  key={a.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-3 py-2 text-sm"
-                >
-                  <div>
-                    <span className="font-semibold">{a.course_code}</span> · {a.title}{' '}
-                    <span className="text-xs text-[var(--color-ink-muted)]">
-                      ({a.kind}, {a.weightage}% wt{a.exam_date ? `, exam ${a.exam_date}` : ''})
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StampBadge variant={a.marks_obtained !== null ? 'done' : 'info'} className="tabular-nums">
-                      {a.marks_obtained !== null ? `${a.marks_obtained}/${a.max_marks}` : 'UPCOMING'}
-                    </StampBadge>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${a.title}`}
-                      onClick={() => handleDeleteAssessment(a.id)}
-                      className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
-                    >
-                      <Trash size={15} weight="regular" />
-                    </button>
-                  </div>
+      {assessments.length > 0 && (
+        <PaperCard padding="lg">
+          <h2 className="mb-3 text-lg font-bold">Assessments &amp; upcoming exams</h2>
+          <div className="flex flex-col gap-2">
+            {assessments.map((a) => (
+              <div
+                key={a.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-3 py-2 text-sm"
+              >
+                <div>
+                  <span className="font-semibold">{a.course_code}</span> · {a.title}{' '}
+                  <span className="text-xs text-[var(--color-ink-muted)]">
+                    ({a.kind}, {a.weightage}% wt{a.exam_date ? `, exam ${a.exam_date}` : ''})
+                  </span>
                 </div>
-              ))}
-            </div>
+                <div className="flex items-center gap-2">
+                  <StampBadge variant={a.marks_obtained !== null ? 'done' : 'info'} className="tabular-nums">
+                    {a.marks_obtained !== null ? `${a.marks_obtained}/${a.max_marks}` : 'UPCOMING'}
+                  </StampBadge>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${a.title}`}
+                    onClick={() => handleDeleteAssessment(a.id)}
+                    className="rounded p-1 text-[var(--color-pen-red-text)] hover:bg-[var(--color-pen-red-tint)]"
+                  >
+                    <Trash size={15} weight="regular" />
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-        )}
-      </PaperCard>
+        </PaperCard>
+      )}
 
       <SemesterResultsLedger
         semesters={semesterRecords}
