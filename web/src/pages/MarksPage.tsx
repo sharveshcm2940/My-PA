@@ -29,6 +29,7 @@ import {
   type AssessmentKind,
   type CGPASummary,
   type CourseDetailItem,
+  type CourseEndSemTarget,
   type EndSemTargetsResponse,
   type GradingBand,
   type InternalMarksEntryItem,
@@ -196,6 +197,74 @@ function SgpaLineChart({
   );
 }
 
+function TargetCourseMarksheetRow({
+  course: c,
+  expanded,
+  onToggle,
+}: {
+  course: CourseEndSemTarget;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <>
+      <tr
+        onClick={onToggle}
+        className={`cursor-pointer border-b border-[var(--color-border-hairline)] transition-colors ${
+          !c.is_achievable
+            ? 'bg-[var(--color-pen-red-tint)]/75 hover:bg-[var(--color-pen-red-tint)]'
+            : expanded
+              ? 'bg-[var(--color-highlighter)]/20'
+              : 'hover:bg-[var(--color-paper-muted)]/60'
+        }`}
+      >
+        <td className="px-3 py-2.5 font-medium text-[var(--color-ink)]">
+          <span className="font-bold">{c.code}</span> -- {c.name}
+        </td>
+        <td className="tabular-nums px-2.5 py-2.5 text-center font-semibold">{c.credits.toFixed(2)}</td>
+        <td className="tabular-nums px-2 py-2.5 text-center">
+          {c.completed_weightage > 0
+            ? `${c.earned_weighted_points.toFixed(1)}/${c.completed_weightage.toFixed(0)}`
+            : '0/0'}
+        </td>
+        <td className="tabular-nums px-2 py-2.5 text-center text-[var(--color-ink-muted)]">
+          {c.endsem_weightage.toFixed(0)}%
+        </td>
+        <td className="tabular-nums px-2 py-2.5 text-center font-bold text-[var(--color-sky-blue)]">
+          {c.target_letter_grade} ({c.target_grade_point.toFixed(0)})
+        </td>
+        <td className="tabular-nums px-2 py-2.5 text-center">{c.min_total_percentage.toFixed(0)}%</td>
+        <td
+          className={`tabular-nums px-2 py-2.5 text-center font-bold ${
+            c.is_achievable ? 'text-[var(--color-ink)]' : 'text-[var(--color-pen-red-text)]'
+          }`}
+        >
+          {c.needed_endsem_marks.toFixed(1)}/{c.endsem_max_marks.toFixed(0)}
+        </td>
+        <td
+          className={`tabular-nums px-2 py-2.5 text-center font-semibold ${
+            c.is_achievable ? 'text-[var(--color-margin-green-text)]' : 'text-[var(--color-pen-red-text)]'
+          }`}
+        >
+          {c.needed_endsem_percentage.toFixed(1)}%
+        </td>
+        <td className="px-2.5 py-2.5 text-center">
+          <StampBadge variant={c.is_achievable ? 'info' : 'due'}>
+            {c.is_achievable ? 'REACHABLE' : '>100%'}
+          </StampBadge>
+        </td>
+      </tr>
+      {expanded && (
+        <tr className="border-b border-[var(--color-border-hairline)] bg-[var(--color-paper)]">
+          <td colSpan={9} className="px-3 py-2 font-mono text-[11px] text-[var(--color-ink-muted)]">
+            {c.working}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 export function MarksPage() {
   const { user } = useAuth();
   const { pushToast } = useToast();
@@ -217,6 +286,8 @@ export function MarksPage() {
   const [targetResult, setTargetResult] = useState<EndSemTargetsResponse | null>(null);
   const [calcLoading, setCalcLoading] = useState(false);
   const [calcError, setCalcError] = useState('');
+  const [showTargetWorking, setShowTargetWorking] = useState(false);
+  const [selectedTargetCourseId, setSelectedTargetCourseId] = useState<number | null>(null);
 
   // Editable grading scale toggle
   const [scaleOpen, setScaleOpen] = useState(false);
@@ -784,38 +855,108 @@ export function MarksPage() {
                     : `Impossible target: Sem ${targetResult.semester} cannot mathematically reach SGPA ${targetResult.target_sgpa.toFixed(2)} even at 100% end-sem marks.`}
                 </p>
               </div>
-              <StampBadge variant={targetResult.is_feasible ? 'done' : 'due'}>
-                {targetResult.is_feasible ? 'FEASIBLE' : 'IMPOSSIBLE'}
-              </StampBadge>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {targetResult.courses.map((c) => (
-                <div
-                  key={c.course_id}
-                  className={`rounded-[6px] border p-3 text-sm ${
-                    c.is_achievable
-                      ? 'border-[var(--color-border-hairline)] bg-[var(--color-paper)]'
-                      : 'border-[var(--color-pen-red)] bg-[var(--color-pen-red-tint)]'
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTargetWorking((prev) => !prev)}
+                  className="rounded-[6px] border border-[var(--color-ink)] bg-[var(--color-paper-card)] px-2.5 py-1 text-xs font-semibold text-[var(--color-ink)]"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold uppercase text-[var(--color-ink-muted)]">
-                        {c.code} · {c.credits} cr
-                      </span>
-                      <p className="font-semibold">{c.name}</p>
-                    </div>
-                    <StampBadge variant={c.is_achievable ? 'info' : 'due'} className="tabular-nums">
-                      NEED {c.needed_endsem_marks}/{c.endsem_max_marks}
-                    </StampBadge>
-                  </div>
-                  <p className="mt-2 font-mono text-xs text-[var(--color-ink-muted)]">{c.working}</p>
-                </div>
-              ))}
+                  {showTargetWorking ? 'Hide formula working' : 'Show formula working'}
+                </button>
+                <StampBadge variant={targetResult.is_feasible ? 'done' : 'due'}>
+                  {targetResult.is_feasible ? 'FEASIBLE' : 'IMPOSSIBLE'}
+                </StampBadge>
+              </div>
             </div>
 
-            {targetResult.working.length > 0 && (
+            {/* Exam Target Marksheet Table */}
+            <div className="overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] bg-[var(--color-paper)] px-3 py-2 text-xs">
+                <span className="font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                  Target Marksheet · Semester{' '}
+                  <strong className="tabular-nums text-[var(--color-sky-blue)]">
+                    {String(targetResult.semester).padStart(2, '0')}
+                  </strong>
+                  {' · '}
+                  {targetResult.courses.length} Subjects
+                </span>
+                <span className="tabular-nums text-[var(--color-ink-muted)]">
+                  Click any row to inspect calculation working
+                </span>
+              </div>
+
+              <table className="w-full min-w-[740px] border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[var(--color-sky-blue)] text-white">
+                    <th rowSpan={2} className="border border-white/25 px-3 py-2 text-left font-bold">
+                      Subject Code -- Subject Name
+                    </th>
+                    <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
+                      CREDITS
+                    </th>
+                    <th colSpan={2} className="border border-white/25 px-2 py-1.5 text-center font-bold">
+                      ASSESSMENT SPLIT
+                    </th>
+                    <th colSpan={2} className="border border-white/25 px-2 py-1.5 text-center font-bold">
+                      TARGET GRADE
+                    </th>
+                    <th colSpan={2} className="border border-white/25 px-2 py-1.5 text-center font-bold">
+                      REQUIRED IN END-SEM (FAT)
+                    </th>
+                    <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
+                      STATUS
+                    </th>
+                  </tr>
+                  <tr className="bg-[var(--color-sky-blue)] text-white">
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">FA EARNED</th>
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">FAT WT</th>
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">GRADE (GP)</th>
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">MIN TOTAL</th>
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">FAT MARKS</th>
+                    <th className="border border-white/25 px-2 py-1 text-center font-semibold">FAT %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {targetResult.courses.map((c) => {
+                    const rowExpanded = showTargetWorking || selectedTargetCourseId === c.course_id;
+                    return (
+                      <TargetCourseMarksheetRow
+                        key={c.course_id}
+                        course={c}
+                        expanded={rowExpanded}
+                        onToggle={() =>
+                          setSelectedTargetCourseId((prev) => (prev === c.course_id ? null : c.course_id))
+                        }
+                      />
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] text-xs font-bold">
+                    <td className="px-3 py-2 text-left uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Semester {String(targetResult.semester).padStart(2, '0')} Plan Summary
+                    </td>
+                    <td className="tabular-nums px-2.5 py-2 text-center">
+                      {targetResult.semester_credits.toFixed(2)}
+                    </td>
+                    <td colSpan={4} className="tabular-nums px-3 py-2 text-right text-[var(--color-ink-muted)]">
+                      Required SGPA: <strong className="text-[var(--color-ink)]">{targetResult.target_sgpa.toFixed(2)}</strong>
+                      {' · '}Plan Achieves:{' '}
+                      <strong className="text-[var(--color-sky-blue)]">
+                        {targetResult.achieved_sgpa_with_plan.toFixed(2)}
+                      </strong>
+                    </td>
+                    <td colSpan={3} className="px-3 py-2 text-center">
+                      <StampBadge variant={targetResult.is_feasible ? 'done' : 'due'}>
+                        {targetResult.is_feasible ? 'WITHIN 100% CAP' : 'EXCEEDS 100%'}
+                      </StampBadge>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {showTargetWorking && targetResult.working.length > 0 && (
               <div className="rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 font-mono text-xs text-[var(--color-ink-muted)]">
                 {targetResult.working.map((line, i) => (
                   <p key={i}>{line}</p>
@@ -826,11 +967,21 @@ export function MarksPage() {
         ) : null}
       </PaperCard>
 
-      {/* Course & Marks Breakdown Table */}
+      {/* Course & Marks Breakdown Marksheet */}
       <PaperCard padding="lg">
-        <div className="mb-4 flex items-center justify-between border-b border-[var(--color-border-hairline)] pb-3">
-          <h2 className="text-xl">Courses &amp; internal weightages</h2>
-          <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">{courses.length} course(s)</span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-hairline)] pb-3">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+              Registered Courses · Assessment Weightages
+            </span>
+            <h2 className="mt-0.5 text-xl">Courses &amp; internal weightages</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <StampBadge variant="info" className="tabular-nums">
+              {courses.reduce((sum, c) => sum + c.credits, 0).toFixed(2)} CREDITS
+            </StampBadge>
+            <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">{courses.length} course(s)</span>
+          </div>
         </div>
 
         {courses.length === 0 ? (
@@ -839,68 +990,100 @@ export function MarksPage() {
             <p className="text-sm text-[var(--color-ink-muted)]">No courses recorded yet. Add your first course above.</p>
           </div>
         ) : (
-          <>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b-[1.5px] border-[var(--color-ink)] text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
-                    <th className="py-2 pr-3">Course</th>
-                    <th className="py-2 px-3">Sem</th>
-                    <th className="py-2 px-3">Credits</th>
-                    <th className="py-2 px-3">Internals</th>
-                    <th className="py-2 px-3">Assignments</th>
-                    <th className="py-2 px-3">Graded Wt</th>
-                    <th className="py-2 px-3">Est % / GP</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--color-border-hairline)]">
-                  {courses.map((c) => (
-                    <tr key={c.id}>
-                      <td className="py-2.5 pr-3">
-                        <span className="font-semibold">{c.code}</span> · {c.name}
-                        {c.is_retake && <span className="ml-1.5 text-xs text-[var(--color-sky-blue)]">(retake)</span>}
+          <div className="overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)]">
+            <table className="w-full min-w-[700px] border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--color-sky-blue)] text-white">
+                  <th rowSpan={2} className="border border-white/25 px-3 py-2 text-left font-bold">
+                    Subject Code -- Subject Name
+                  </th>
+                  <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
+                    SEM
+                  </th>
+                  <th rowSpan={2} className="border border-white/25 px-2.5 py-2 text-center font-bold">
+                    CREDITS
+                  </th>
+                  <th colSpan={3} className="border border-white/25 px-2 py-1.5 text-center font-bold">
+                    FORMATIVE ASSESSMENT WEIGHTAGE
+                  </th>
+                  <th colSpan={2} className="border border-white/25 px-2 py-1.5 text-center font-bold">
+                    PROJECTED STANDING
+                  </th>
+                </tr>
+                <tr className="bg-[var(--color-sky-blue)] text-white">
+                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">INTERNALS</th>
+                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">ASSIGNMENTS</th>
+                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">GRADED WT</th>
+                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">EST %</th>
+                  <th className="border border-white/25 px-2 py-1 text-center font-semibold">GRADE PT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {courses.map((c) => {
+                  const matchingBand =
+                    c.estimated_percentage !== null
+                      ? [...scale]
+                          .sort((a, b) => b.min_percentage - a.min_percentage)
+                          .find((b) => (c.estimated_percentage as number) >= b.min_percentage)
+                      : null;
+                  return (
+                    <tr
+                      key={c.id}
+                      className="border-b border-[var(--color-border-hairline)] hover:bg-[var(--color-paper-muted)]/60"
+                    >
+                      <td className="px-3 py-2.5 font-medium text-[var(--color-ink)]">
+                        <span className="font-bold">{c.code}</span> -- {c.name}
+                        {c.is_retake && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-[var(--color-sky-blue)]">
+                            (RETAKE)
+                          </span>
+                        )}
                       </td>
-                      <td className="tabular-nums py-2.5 px-3">{c.semester}</td>
-                      <td className="tabular-nums py-2.5 px-3">{c.credits}</td>
-                      <td className="tabular-nums py-2.5 px-3">
-                        {c.internal_earned_weightage !== null ? `${c.internal_earned_weightage}%` : '—'}
+                      <td className="tabular-nums px-2.5 py-2.5 text-center">
+                        {String(c.semester).padStart(2, '0')}
                       </td>
-                      <td className="tabular-nums py-2.5 px-3">
-                        {c.assignment_earned_weightage !== null ? `${c.assignment_earned_weightage}%` : '—'}
+                      <td className="tabular-nums px-2.5 py-2.5 text-center font-semibold">
+                        {c.credits.toFixed(2)}
                       </td>
-                      <td className="tabular-nums py-2.5 px-3">{c.completed_weightage}%</td>
-                      <td className="tabular-nums py-2.5 px-3 font-semibold">
-                        {c.estimated_percentage !== null
-                          ? `${c.estimated_percentage}% (GP ${c.estimated_grade_point})`
+                      <td className="tabular-nums px-2 py-2.5 text-center">
+                        {c.internal_earned_weightage !== null ? `${c.internal_earned_weightage.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="tabular-nums px-2 py-2.5 text-center">
+                        {c.assignment_earned_weightage !== null ? `${c.assignment_earned_weightage.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="tabular-nums px-2 py-2.5 text-center">
+                        {c.completed_weightage > 0 ? `${c.completed_weightage.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="tabular-nums px-2 py-2.5 text-center font-semibold">
+                        {c.estimated_percentage !== null ? `${c.estimated_percentage.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="tabular-nums px-2 py-2.5 text-center font-bold text-[var(--color-sky-blue)]">
+                        {c.estimated_grade_point !== null
+                          ? `${matchingBand ? `${matchingBand.letter_grade} · ` : ''}${c.estimated_grade_point}`
                           : c.grade_point !== null
-                            ? `GP ${c.grade_point}`
+                            ? `${c.grade_point}`
                             : '—'}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile stacked cards */}
-            <div className="flex flex-col gap-3 md:hidden">
-              {courses.map((c) => (
-                <div key={c.id} className="rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper)] p-3 text-sm">
-                  <div className="flex justify-between gap-2">
-                    <span className="font-semibold">{c.code} · {c.name}</span>
-                    <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">{c.credits} cr</span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-[var(--color-ink-muted)] tabular-nums">
-                    <div>Int: {c.internal_earned_weightage ?? '—'}%</div>
-                    <div>Assign: {c.assignment_earned_weightage ?? '—'}%</div>
-                    <div className="font-semibold text-[var(--color-ink)]">
-                      {c.estimated_percentage !== null ? `${c.estimated_percentage}%` : '—'}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] text-xs font-bold">
+                  <td className="px-3 py-2 uppercase tracking-wider text-[var(--color-ink-muted)]">
+                    Total Registered
+                  </td>
+                  <td className="px-2.5 py-2 text-center">—</td>
+                  <td className="tabular-nums px-2.5 py-2 text-center">
+                    {courses.reduce((sum, c) => sum + c.credits, 0).toFixed(2)}
+                  </td>
+                  <td colSpan={5} className="px-3 py-2 text-right font-normal text-[var(--color-ink-muted)]">
+                    Add internals/assignments above to compute FA weightages &amp; projected standing.
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         )}
 
         {assessments.length > 0 && (
