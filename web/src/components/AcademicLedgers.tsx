@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChartLineUp, Check, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react';
+import { Check, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react';
 import { Button, HighlighterMark, InputField, SelectField, StampBadge } from './ui';
 import { useToast } from '../context/ToastContext';
 import { ApiError } from '../lib/api';
@@ -554,7 +554,6 @@ export function InternalMarksLedger({
 export function SemesterResultsLedger({
   semesters,
   cgpaSummary,
-  targetCgpa,
   onChanged,
 }: {
   semesters: SemesterRecordItem[];
@@ -697,63 +696,6 @@ export function SemesterResultsLedger({
     }
   };
 
-  // Chart geometry
-  const width = 580;
-  const height = 240;
-  const padL = 40;
-  const padR = 26;
-  const padT = 24;
-  const padB = 42;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
-  const minY = 6.0;
-  const maxY = 8.5;
-
-  const dynamicMaxY = useMemo(() => {
-    const values = mergedRows.flatMap((r) => [r.sgpa, r.cumulative_cgpa ?? r.sgpa]);
-    if (targetCgpa) values.push(targetCgpa);
-    const peak = Math.max(...values, 8.0);
-    return Math.min(10.0, Math.ceil((peak + 0.3) * 2) / 2);
-  }, [mergedRows, targetCgpa]);
-
-  const dynamicMinY = useMemo(() => {
-    const values = mergedRows.flatMap((r) => [r.sgpa, r.cumulative_cgpa ?? r.sgpa]);
-    const low = Math.min(...values, 6.5);
-    return Math.max(0.0, Math.floor((low - 0.4) * 2) / 2);
-  }, [mergedRows]);
-
-  const yLow = mergedRows.length > 0 ? dynamicMinY : minY;
-  const yHigh = mergedRows.length > 0 ? Math.max(yLow + 1.0, dynamicMaxY) : maxY;
-  const maxCredits = Math.max(...mergedRows.map((r) => r.total_credits), 25);
-
-  const xFor = (idx: number) =>
-    mergedRows.length === 1
-      ? padL + plotW / 2
-      : padL + (idx / (mergedRows.length - 1)) * plotW;
-
-  const yFor = (val: number) => {
-    const clamped = Math.max(yLow, Math.min(yHigh, val));
-    return padT + ((yHigh - clamped) / (yHigh - yLow)) * plotH;
-  };
-
-  const gpaPoints = mergedRows.map((r, idx) => `${xFor(idx).toFixed(1)},${yFor(r.sgpa).toFixed(1)}`).join(' ');
-  const cgpaPoints = mergedRows
-    .filter((r) => r.cumulative_cgpa !== null)
-    .map((r) => {
-      const idx = mergedRows.indexOf(r);
-      return `${xFor(idx).toFixed(1)},${yFor(r.cumulative_cgpa as number).toFixed(1)}`;
-    })
-    .join(' ');
-
-  const yTicks = useMemo(() => {
-    const steps = 4;
-    const arr: number[] = [];
-    for (let i = 0; i <= steps; i++) {
-      arr.push(yLow + ((yHigh - yLow) * i) / steps);
-    }
-    return arr;
-  }, [yLow, yHigh]);
-
   return (
     <section aria-labelledby="semester-results-heading" className="paper-card p-5">
       <div className="flex flex-col justify-between gap-3 border-b border-[var(--color-border-hairline)] pb-4 sm:flex-row sm:items-end">
@@ -762,7 +704,7 @@ export function SemesterResultsLedger({
             Semester-by-semester progression
           </span>
           <h2 id="semester-results-heading" className="mt-0.5 text-2xl">
-            <HighlighterMark>Result details &amp; GPA graph</HighlighterMark>
+            <HighlighterMark>Result details</HighlighterMark>
           </h2>
         </div>
 
@@ -857,10 +799,8 @@ export function SemesterResultsLedger({
           No semester results saved yet. Add Semester 1 to start tracking credits, GPA, and CGPA.
         </p>
       ) : (
-        <div className="mt-4 grid gap-5 lg:grid-cols-12">
-          {/* ERP Result Details Table */}
-          <div className="overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)] lg:col-span-6">
-            <table className="w-full min-w-[480px] border-collapse text-xs">
+        <div className="mt-4 overflow-x-auto rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper-card)]">
+          <table className="w-full min-w-[480px] border-collapse text-xs">
               <thead>
                 <tr className="bg-[var(--color-sky-blue)] text-white">
                   <th className="border border-white/25 px-3 py-2.5 text-center font-bold">SEMESTER</th>
@@ -1004,217 +944,6 @@ export function SemesterResultsLedger({
                 })}
               </tbody>
             </table>
-          </div>
-
-          {/* Dual-Line GPA / CGPA & Credit Bars Graph */}
-          <div className="flex flex-col justify-between rounded-[6px] border-[1.5px] border-[var(--color-ink)] bg-[var(--color-paper)] p-4 lg:col-span-6">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <ChartLineUp size={18} weight="regular" />
-                  <h3 className="text-base font-bold">GPA, CGPA &amp; credits trajectory</h3>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-0.5 w-3.5 bg-[var(--color-ink)]" />
-                    GPA
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-0.5 w-3.5 border-t-2 border-dashed border-[var(--color-sky-blue)]" />
-                    CGPA
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-2.5 w-2.5 bg-[var(--color-ink)]/15" />
-                    Credits
-                  </span>
-                </div>
-              </div>
-
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                className="mt-2 h-auto w-full"
-                role="img"
-                aria-label="Semester GPA, cumulative CGPA, and earned credits chart"
-              >
-                {yTicks.map((tick) => {
-                  const y = yFor(tick);
-                  return (
-                    <g key={tick.toFixed(2)}>
-                      <line
-                        x1={padL}
-                        y1={y}
-                        x2={width - padR}
-                        y2={y}
-                        stroke="var(--color-border-hairline)"
-                        strokeWidth="1"
-                        strokeDasharray="3 3"
-                      />
-                      <text
-                        x={padL - 8}
-                        y={y + 4}
-                        textAnchor="end"
-                        fill="var(--color-ink-muted)"
-                        fontSize="10.5"
-                        className="tabular-nums"
-                      >
-                        {tick.toFixed(2)}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Credit bars subtly anchored at baseline */}
-                {mergedRows.map((r, idx) => {
-                  const cx = xFor(idx);
-                  const barH = Math.max(8, (r.earned_credits / maxCredits) * 34);
-                  const baseline = padT + plotH;
-                  return (
-                    <g key={`cr-${r.semester}`}>
-                      <rect
-                        x={cx - 14}
-                        y={baseline - barH}
-                        width={28}
-                        height={barH}
-                        rx={3}
-                        fill="var(--color-ink)"
-                        fillOpacity={focusedRow?.semester === r.semester ? 0.18 : 0.09}
-                      />
-                      <text
-                        x={cx}
-                        y={baseline - barH - 4}
-                        textAnchor="middle"
-                        fill="var(--color-ink-muted)"
-                        fontSize="9"
-                        className="tabular-nums"
-                      >
-                        {r.earned_credits.toFixed(1)}c
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {targetCgpa !== null &&
-                  targetCgpa !== undefined &&
-                  targetCgpa >= yLow &&
-                  targetCgpa <= yHigh && (
-                    <g>
-                      <line
-                        x1={padL}
-                        y1={yFor(targetCgpa)}
-                        x2={width - padR}
-                        y2={yFor(targetCgpa)}
-                        stroke="var(--color-margin-green)"
-                        strokeWidth="1.6"
-                        strokeDasharray="6 4"
-                      />
-                      <text
-                        x={width - padR}
-                        y={yFor(targetCgpa) - 5}
-                        textAnchor="end"
-                        fill="var(--color-margin-green-text)"
-                        fontSize="10.5"
-                        fontWeight="700"
-                      >
-                        Target {targetCgpa.toFixed(2)}
-                      </text>
-                    </g>
-                  )}
-
-                {mergedRows.length > 1 && cgpaPoints && (
-                  <polyline
-                    fill="none"
-                    stroke="var(--color-sky-blue)"
-                    strokeWidth="2.2"
-                    strokeDasharray="5 4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={cgpaPoints}
-                  />
-                )}
-
-                {mergedRows.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="var(--color-ink)"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={gpaPoints}
-                  />
-                )}
-
-                {mergedRows.map((r, idx) => {
-                  const cx = xFor(idx);
-                  const cyGpa = yFor(r.sgpa);
-                  const cyCgpa =
-                    r.cumulative_cgpa !== null ? yFor(r.cumulative_cgpa) : null;
-                  const active = focusedRow?.semester === r.semester;
-                  return (
-                    <g
-                      key={r.semester}
-                      className="cursor-pointer"
-                      onClick={() => setSelectedSem(r.semester)}
-                    >
-                      {cyCgpa !== null && (
-                        <circle
-                          cx={cx}
-                          cy={cyCgpa}
-                          r={active ? 5.5 : 4.2}
-                          fill="var(--color-paper-card)"
-                          stroke="var(--color-sky-blue)"
-                          strokeWidth="2"
-                        />
-                      )}
-                      <circle
-                        cx={cx}
-                        cy={cyGpa}
-                        r={active ? 6.5 : 5.2}
-                        fill="var(--color-highlighter)"
-                        stroke="var(--color-ink)"
-                        strokeWidth="2"
-                      />
-                      <text
-                        x={cx}
-                        y={cyGpa - 10}
-                        textAnchor="middle"
-                        fill="var(--color-ink)"
-                        fontSize="11"
-                        fontWeight="700"
-                        className="tabular-nums"
-                      >
-                        {r.sgpa.toFixed(3)}
-                      </text>
-                      <text
-                        x={cx}
-                        y={height - 10}
-                        textAnchor="middle"
-                        fill="var(--color-ink)"
-                        fontSize="11"
-                        fontWeight={active ? '700' : '500'}
-                      >
-                        Sem {r.semester}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-
-            {focusedRow && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--color-border-hairline)] bg-[var(--color-paper-card)] px-3 py-2 text-xs">
-                <span className="font-bold text-[var(--color-ink)]">
-                  Semester {focusedRow.semester}
-                </span>
-                <span className="tabular-nums text-[var(--color-ink-muted)]">
-                  Credits {focusedRow.earned_credits.toFixed(2)}/{focusedRow.total_credits.toFixed(2)} · GPA{' '}
-                  <strong className="text-[var(--color-ink)]">{focusedRow.sgpa.toFixed(3)}</strong> · CGPA{' '}
-                  <strong className="text-[var(--color-sky-blue)]">
-                    {fmt3(focusedRow.cumulative_cgpa)}
-                  </strong>
-                </span>
-              </div>
-            )}
-          </div>
         </div>
       )}
     </section>
