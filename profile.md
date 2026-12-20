@@ -20,7 +20,7 @@ Last updated: 2026-12-13
 - Target CGPA: 7.5+ (note: reaching 7.50 in Sem 6 alone requires 9.74 SGPA across 20 credits)
 - Upcoming semester: Semester 6 (20 credits; total after Sem 6 = 132.00)
 - College reopen date: 2026-12-30 (Wednesday)
-- Past pattern: Did not study/concentrate consistently on internals and exams
+
 
 ### Semester 6 Courses (Total: 20 credits)
 | Code | Course | Credits | Notes |
